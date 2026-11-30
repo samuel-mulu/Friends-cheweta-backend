@@ -65,22 +65,7 @@ export async function seedCatalog(prisma: PrismaClient): Promise<{ bots: number 
       await prisma.gameMode.upsert({ where: { code }, update: data, create: { code, ...data } });
     }
   }
-  // 4-player tables (classic rules): fill from ready players, winner takes the pot.
-  for (const stakeAmountMinor of ludoStakes) {
-    const etb = Number(stakeAmountMinor / 100n);
-    const code = `LUDO_4P_${etb}`;
-    const data = {
-      gameId: ludo.id,
-      name: `Ludo 4 players - ${etb} ETB`,
-      playerCount: 4,
-      stakeAmountMinor,
-      platformFeeBps: 0,
-      turnDurationSeconds: 30,
-      rulesVersion: 'LUDO_CLASSIC_V3',
-      enabled: true,
-    };
-    await prisma.gameMode.upsert({ where: { code }, update: data, create: { code, ...data } });
-  }
+  // 3–4 player rooms need no stakes here: players make them from the 1v1 ones.
 
   const dama = await prisma.game.upsert({
     where: { code: 'DAMA' },

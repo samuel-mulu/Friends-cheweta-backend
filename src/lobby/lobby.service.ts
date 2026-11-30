@@ -9,7 +9,7 @@ import { COMMITTED_MATCH_STATUSES, RECOVERABLE_MATCH_STATUSES } from '../common/
 import { UserStatus } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { isAutoTable } from '../gaming/player-counts';
+import { isAutoTable, isRoomSize, RETIRED_RULES } from '../gaming/player-counts';
 import { LobbyRooms } from './lobby-rooms';
 import {
   CUSTOM_CODE_SUFFIX,
@@ -193,7 +193,10 @@ export class LobbyService {
     const game = await this.prisma.game.findUnique({
       where: { code: gameCode },
       include: {
-        modes: { where: { enabled: true, custom: false }, orderBy: { stakeAmountMinor: 'asc' } },
+        modes: {
+          where: { enabled: true, custom: false, rulesVersion: { notIn: [...RETIRED_RULES] } },
+          orderBy: { stakeAmountMinor: 'asc' },
+        },
       },
     });
     if (!game)
@@ -213,7 +216,13 @@ export class LobbyService {
     const customIds = await this.redis.raw().sMembers(this.customStakesKey(game.id));
     const custom = customIds.length
       ? await this.prisma.gameMode.findMany({
-          where: { id: { in: customIds }, gameId: game.id, enabled: true, custom: true },
+          where: {
+            id: { in: customIds },
+            gameId: game.id,
+            enabled: true,
+            custom: true,
+            rulesVersion: { notIn: [...RETIRED_RULES] },
+          },
         })
       : [];
     for (const mode of custom) this.rooms?.remember(mode.id, game.id);
@@ -239,10 +248,15 @@ export class LobbyService {
     rulesVersion?: string,
     playerCount = 2,
   ) {
-    const ofRules = game.modes.filter(
-      (mode) =>
-        (!rulesVersion || mode.rulesVersion === rulesVersion) && mode.playerCount === playerCount,
+    const ofType = game.modes.filter(
+      (mode) => !rulesVersion || mode.rulesVersion === rulesVersion,
     );
+    const sized = ofType.filter((mode) => mode.playerCount === playerCount);
+    // A room size players choose themselves: modelled on the type's 1v1 stake.
+    const ofRules =
+      sized.length > 0 || !isRoomSize(game.code, playerCount)
+        ? sized
+        : ofType.filter((mode) => mode.playerCount === 2);
     if (ofRules.length === 0) {
       throw new BadRequestException({
         code: 'LOBBY_MODE_DISABLED',
@@ -271,7 +285,7 @@ export class LobbyService {
         message: 'Available wallet balance is below the game stake.',
       });
     }
-    const listed = ofRules.find((mode) => mode.stakeAmountMinor === amount);
+    const listed = sized.find((mode) => mode.stakeAmountMinor === amount);
     if (listed) return listed;
 
     const template = ofRules[0];
@@ -287,7 +301,7 @@ export class LobbyService {
         gameId: game.id,
         code,
         name: `${game.name} ${playerCount > 2 ? `${playerCount} players` : '1v1'} - ${amountMinor / 100} ETB`,
-        playerCount: template.playerCount,
+        playerCount,
         stakeAmountMinor: amount,
         platformFeeBps: template.platformFeeBps,
         turnDurationSeconds: template.turnDurationSeconds,
@@ -319,6 +333,8 @@ export class LobbyService {
     const context: LobbyUserContext = {
       gameModeId,
       stakeAmountMinor: mode.stakeAmountMinor.toString(),
+      playerCount: mode.playerCount,
+      rulesVersion: mode.rulesVersion,
       state: 'ONLINE',
       joinedAt: new Date().toISOString(),
     };
@@ -412,6 +428,8 @@ export class LobbyService {
     const next: LobbyUserContext = {
       gameModeId: context.gameModeId,
       stakeAmountMinor: context.stakeAmountMinor,
+      playerCount: context.playerCount,
+      rulesVersion: context.rulesVersion,
       state: 'ONLINE',
       joinedAt: context.joinedAt,
     };
@@ -505,6 +523,8 @@ export class LobbyService {
         displayName: nameById.get(userId) ?? 'Player',
         gameModeId: context.gameModeId,
         ...(context.stakeAmountMinor ? { stakeAmountMinor: context.stakeAmountMinor } : {}),
+        ...(context.playerCount ? { playerCount: context.playerCount } : {}),
+        ...(context.rulesVersion ? { rulesVersion: context.rulesVersion } : {}),
         state: context.state,
         ...(context.readyAt ? { readyAt: context.readyAt } : {}),
         // What the player asked for (shown as badges; only while ready or challenged).

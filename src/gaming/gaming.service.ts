@@ -3,7 +3,7 @@ import { GameMode } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateGameModeDto } from './dto/create-game-mode.dto';
 import { UpdateGameModeDto } from './dto/update-game-mode.dto';
-import { PLAYER_COUNTS, supportsPlayerCount } from './player-counts';
+import { isRetiredRules, PLAYER_COUNTS, RETIRED_RULES, supportsPlayerCount } from './player-counts';
 
 @Injectable()
 export class GamingService {
@@ -44,7 +44,12 @@ export class GamingService {
     }
 
     const modes = await this.prisma.gameMode.findMany({
-      where: { gameId: game.id, enabled: true, custom: false },
+      where: {
+        gameId: game.id,
+        enabled: true,
+        custom: false,
+        rulesVersion: { notIn: [...RETIRED_RULES] },
+      },
       orderBy: [{ stakeAmountMinor: 'asc' }, { playerCount: 'asc' }],
     });
     return modes.map((mode) => this.serializeMode(mode));
@@ -53,6 +58,12 @@ export class GamingService {
   async createMode(dto: CreateGameModeDto) {
     const game = await this.prisma.game.findUnique({ where: { code: dto.gameCode.toUpperCase() } });
     if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Game not found.' });
+    if (isRetiredRules(dto.rulesVersion.trim())) {
+      throw new ConflictException({
+        code: 'GAME_MODE_RULES_RETIRED',
+        message: 'This rules version is retired. Use the latest one.',
+      });
+    }
     if (!supportsPlayerCount(game.code, dto.playerCount)) {
       throw new ConflictException({
         code: 'GAME_MODE_PLAYER_COUNT_NOT_SUPPORTED',

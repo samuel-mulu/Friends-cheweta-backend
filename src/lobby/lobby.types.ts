@@ -32,6 +32,9 @@ export type LobbyUserContext = LobbyReadyPrefs & {
   gameModeId: string;
   /** The stake's amount, so player views can show it without a lookup. */
   stakeAmountMinor?: string;
+  /** Players in one match at the stake (3–4: a room), and its game type. */
+  playerCount?: number;
+  rulesVersion?: string;
   state: LobbyPlayerState;
   joinedAt: string;
   readyAt?: string;
@@ -43,6 +46,10 @@ export type LobbyPlayerView = LobbyReadyPrefs & {
   /** The stake (game mode) the player sits at, and its amount. */
   gameModeId: string;
   stakeAmountMinor?: string;
+  /** Players in one match at the stake, so a phone that has not seen a new
+   * room's stake yet knows its size and type. */
+  playerCount?: number;
+  rulesVersion?: string;
   state: LobbyPlayerState;
   readyAt?: string;
   isSelf?: boolean;

@@ -221,6 +221,42 @@ describe('LobbyService game lobby (every stake of a game)', () => {
       ).rejects.toMatchObject({ response: { code: 'LOBBY_MODE_DISABLED' } });
     });
 
+    it('players make a 3–4 player room stake from the 1v1 one: no admin stake per size', async () => {
+      const mine = await h.lobby.joinGame('A', 'LUDO', undefined, 1000, undefined, 4);
+      expect(mine.gameModeId).toBe('custom-1000');
+      expect(h.prisma.gameMode.upsert).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: { code: 'LUDO_4P_CUSTOM_1000' },
+          create: expect.objectContaining({ playerCount: 4, rulesVersion: 'V3', custom: true }),
+        }),
+      );
+      // Everyone sees its size on the player, even before knowing the stake.
+      const { snapshot } = await h.lobby.joinGame('B', 'LUDO', undefined, 1000, undefined, 4);
+      expect(snapshot.gameModeId).toBe('custom-1000');
+      expect(snapshot.players.find((p) => p.userId === 'A')).toMatchObject({
+        gameModeId: 'custom-1000',
+        playerCount: 4,
+      });
+      expect(h.modes.filter((m) => m.custom)).toHaveLength(1);
+      // The same amount 1v1 is still the catalog stake.
+      expect((await h.lobby.joinGame('C', 'LUDO', undefined, 1000)).gameModeId).toBe('ludo-10');
+    });
+
+    it('retired rules (Ludo V1/V2) never reach a lobby', async () => {
+      await h.lobby.joinGame('A', 'LUDO');
+      expect(h.prisma.game.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: {
+            modes: expect.objectContaining({
+              where: expect.objectContaining({
+                rulesVersion: { notIn: ['LUDO_CLASSIC_V1', 'LUDO_CLASSIC_V2'] },
+              }),
+            }),
+          },
+        }),
+      );
+    });
+
     it('a custom stake leaves the lobby once nobody sits at it', async () => {
       await h.lobby.joinGame('A', 'LUDO', undefined, 50_000);
       await h.lobby.joinGame('A', 'LUDO', 'ludo-10');
