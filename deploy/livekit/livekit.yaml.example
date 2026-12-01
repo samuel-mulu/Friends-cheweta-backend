@@ -9,6 +9,20 @@ rtc:
   tcp_port: 7881      # voice over TCP when a network blocks UDP (open in the firewall)
   udp_port: 7882      # all voice over this one UDP port (open in the firewall)
   use_external_ip: true
+  # Offer phones only the real network card (not Docker's internal ones,
+  # which they can never reach and which slow the connection down).
+  # Check the name with: ip -br addr   (usually eth0)
+  interfaces:
+    includes:
+      - eth0
+
+# Relay for phones whose mobile network blocks 7881/7882 (common on mobile
+# data): UDP 443 gets through almost everywhere, and nginx only uses TCP 443.
+# Also run: sudo ufw allow 443/udp
+turn:
+  enabled: true
+  domain: voice.friendschewata.io
+  udp_port: 443
 
 keys:
   YOUR_API_KEY: YOUR_API_SECRET

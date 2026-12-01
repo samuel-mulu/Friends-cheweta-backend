@@ -118,6 +118,9 @@ three values voice stays off and the app hides it — nothing breaks.
 | `https://voice…` does not open | DNS (step 1), `sudo nginx -t`, certbot (step 5) |
 | App says voice is not set up | The three `.env` values (step 7) and that the backend was restarted |
 | Connects but nobody hears anything | Firewall ports 7881/tcp and 7882/udp (step 6), both in ufw and the Hostinger panel |
+| `docker logs livekit` shows `"state": "failed"` with `requestsReceived: 0`, then `JOIN_TIMEOUT` | The phones' voice traffic never reaches the server: open **7882/udp** (and 7881/tcp) in the Hostinger panel firewall **and** ufw |
+| Works on Wi-Fi but not on **mobile data** (the phone's `"network": "cellular"`, `requestsReceived: 0`) | The mobile network blocks 7881/7882: turn on the relay on UDP 443 (`turn:` in `livekit.yaml.example`), `sudo ufw allow 443/udp`, `docker restart livekit` |
+| Many `172.16.x.x` / `veth…` addresses in the log | Add `interfaces: includes: [eth0]` under `rtc:` (see `livekit.yaml.example`), then `docker restart livekit` |
 | `docker logs livekit` shows a key error | The `keys:` line in `/opt/livekit/livekit.yaml` (step 3) |
 
 Useful: `docker logs -f livekit` (live log), `docker stats livekit` (CPU/RAM),
