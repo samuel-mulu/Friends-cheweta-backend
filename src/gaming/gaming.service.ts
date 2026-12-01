@@ -1,9 +1,16 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { GameMode } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateGameModeDto } from './dto/create-game-mode.dto';
 import { UpdateGameModeDto } from './dto/update-game-mode.dto';
 import { isRetiredRules, PLAYER_COUNTS, RETIRED_RULES, supportsPlayerCount } from './player-counts';
+import { resolveVoice, VoiceSettings } from './voice-settings';
+import {
+  LUDO_MOTION_FIELDS,
+  LudoMotionValues,
+  ludoMotionProblems,
+  resolveLudoMotion,
+} from './ludo-motion';
 
 @Injectable()
 export class GamingService {
@@ -15,6 +22,72 @@ export class GamingService {
       orderBy: { name: 'asc' },
     });
     return games;
+  }
+
+  /** Voice chat per game, for the admin page (Ludo also has the 3–4 player rooms switch). */
+  async voiceSettings() {
+    const games = await this.prisma.game.findMany({
+      orderBy: { name: 'asc' },
+      select: { code: true, name: true, settings: true },
+    });
+    return games.map((game) => ({
+      code: game.code,
+      name: game.name,
+      ...resolveVoice(this.settingsOf(game.settings).voice),
+      hasRooms: game.code === 'LUDO',
+    }));
+  }
+
+  async updateVoice(gameCode: string, update: Record<string, unknown>) {
+    const extra = Object.keys(update).filter((key) => key !== 'enabled' && key !== 'rooms');
+    const bad = Object.values(update).some((value) => typeof value !== 'boolean');
+    if (extra.length > 0 || bad) {
+      throw new BadRequestException({ code: 'VOICE_SETTINGS_INVALID', message: 'Send enabled and/or rooms as true or false.' });
+    }
+    const game = await this.prisma.game.findUnique({
+      where: { code: gameCode.toUpperCase() },
+      select: { id: true, settings: true },
+    });
+    if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Game not found.' });
+    const settings = this.settingsOf(game.settings);
+    const voice = { ...resolveVoice(settings.voice), ...(update as Partial<VoiceSettings>) };
+    await this.prisma.game.update({ where: { id: game.id }, data: { settings: { ...settings, voice } } });
+    return this.voiceSettings();
+  }
+
+  /** What the app needs to play a game (Ludo: its animation timings). */
+  async playSettings(gameCode: string): Promise<{ motion?: LudoMotionValues }> {
+    if (gameCode.toUpperCase() !== 'LUDO') return {};
+    return { motion: await this.ludoMotion() };
+  }
+
+  /** Ludo animation timings: the admin's values on top of the recommended ones. */
+  async ludoMotion(): Promise<LudoMotionValues> {
+    const game = await this.prisma.game.findUnique({ where: { code: 'LUDO' }, select: { settings: true } });
+    return resolveLudoMotion(this.settingsOf(game?.settings).ludoMotion);
+  }
+
+  /** The admin page: every timing with its label, range and recommended value. */
+  async adminLudoMotion() {
+    return { fields: LUDO_MOTION_FIELDS, values: await this.ludoMotion() };
+  }
+
+  /** Save some Ludo timings (seconds); the rest keep their values. */
+  async updateLudoMotion(update: Record<string, unknown>) {
+    const problems = ludoMotionProblems(update);
+    if (problems.length > 0) {
+      throw new BadRequestException({ code: 'LUDO_MOTION_INVALID', message: problems.join(' ') });
+    }
+    const game = await this.prisma.game.findUnique({ where: { code: 'LUDO' }, select: { id: true, settings: true } });
+    if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Game not found.' });
+    const settings = this.settingsOf(game.settings);
+    const ludoMotion = { ...resolveLudoMotion(settings.ludoMotion), ...(update as LudoMotionValues) };
+    await this.prisma.game.update({ where: { id: game.id }, data: { settings: { ...settings, ludoMotion } } });
+    return { fields: LUDO_MOTION_FIELDS, values: ludoMotion };
+  }
+
+  private settingsOf(raw: unknown): Record<string, unknown> {
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   }
 
   async listAdminGames() {

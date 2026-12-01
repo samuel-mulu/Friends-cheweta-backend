@@ -16,4 +16,10 @@ export class GamingController {
   modes(@Param('code') code: string) {
     return this.gamingService.listModes(code);
   }
+
+  /** How the app plays the game (Ludo: animation timings in seconds). */
+  @Get('games/:code/settings')
+  settings(@Param('code') code: string) {
+    return this.gamingService.playSettings(code);
+  }
 }

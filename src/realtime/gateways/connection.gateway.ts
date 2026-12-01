@@ -19,6 +19,7 @@ import {
 } from '../realtime-publisher.service';
 import { AuthenticatedSocket, REALTIME_PROTOCOL_VERSION } from '../realtime.types';
 import { DisconnectGraceService } from '../timeout/disconnect-grace.service';
+import { MatchNetService } from '../net/match-net.service';
 import { toErrorPayload } from '../ws-errors';
 import { socketRateLimiter } from './socket-rate-limit';
 
@@ -39,6 +40,7 @@ export class ConnectionGateway implements OnGatewayInit, OnGatewayConnection, On
     private readonly publisher: RealtimePublisherService,
     private readonly disconnects: DisconnectGraceService,
     @Optional() private readonly matchmaking?: LobbyMatchmakingService,
+    @Optional() private readonly net?: MatchNetService,
   ) {}
 
   afterInit(server: Server): void {
@@ -79,6 +81,8 @@ export class ConnectionGateway implements OnGatewayInit, OnGatewayConnection, On
     if (becameOffline) {
       await this.leaveLobby(userId).catch(() => undefined);
       await this.disconnects.onDisconnected(userId).catch(() => undefined);
+      // Everyone in their match sees them offline at once.
+      await this.net?.offline(userId).catch(() => undefined);
     }
   }
 

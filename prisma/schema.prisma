@@ -303,6 +303,10 @@ model Game {
   name        String
   description String?
   enabled     Boolean  @default(true)
+  /// Operator settings for the game, e.g. Ludo animation timings
+  /// ({ "ludoMotion": { "stepSeconds": 0.19, ... } }). Missing keys use the
+  /// recommended defaults in code.
+  settings    Json?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

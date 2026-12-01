@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** `NAME=` (empty) in .env means the setting is not set. */
+const emptyAsUnset = (value: unknown) => (value === '' ? undefined : value);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
@@ -33,6 +36,14 @@ const envSchema = z.object({
   GAME_READY_NO_SHOW_SECONDS: z.coerce.number().int().min(30).max(1800).default(180),
   /** Abandoned CREATED/WAITING matches older than matchmaking queue TTL are cancelled/refunded. */
   PREMATCH_ORPHAN_TIMEOUT_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+
+  /**
+   * Live voice in matches (LiveKit on our VPS, see deploy/livekit/README.md).
+   * All three unset: voice is off and the app hides it.
+   */
+  LIVEKIT_URL: z.preprocess(emptyAsUnset, z.string().url().optional()),
+  LIVEKIT_API_KEY: z.preprocess(emptyAsUnset, z.string().min(1).optional()),
+  LIVEKIT_API_SECRET: z.preprocess(emptyAsUnset, z.string().min(1).optional()),
 });
 
 export type AppEnv = z.infer<typeof envSchema> & { TRUST_PROXY_HOPS: number };

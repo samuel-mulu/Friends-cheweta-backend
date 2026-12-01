@@ -40,6 +40,10 @@ import { DisconnectGraceService } from './timeout/disconnect-grace.service';
 import { PrematchCleanupService } from './timeout/prematch-cleanup.service';
 import { RealtimeMaintenanceService } from './timeout/realtime-maintenance.service';
 import { GameRegistry } from './turn-game/game-registry';
+import { MatchNetGateway } from './net/match-net.gateway';
+import { MatchNetService } from './net/match-net.service';
+import { VoiceGateway } from './voice/voice.gateway';
+import { VoiceService } from './voice/voice.service';
 
 @Module({
   imports: [
@@ -81,6 +85,12 @@ import { GameRegistry } from './turn-game/game-registry';
     KartaTurnTimerService,
     KartaGateway,
     KartaTableService,
+    // Connection quality (signal bars in every match)
+    MatchNetService,
+    MatchNetGateway,
+    // Live voice tickets (LiveKit)
+    VoiceService,
+    VoiceGateway,
     // Cross-game
     {
       provide: GameRegistry,
