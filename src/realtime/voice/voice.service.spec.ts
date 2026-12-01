@@ -40,6 +40,13 @@ describe('VoiceService (LiveKit tickets)', () => {
     });
   });
 
+  it('a player gets a ticket before their socket joined the room; a stranger does not', async () => {
+    expect((await harness(match()).ticket(me, 'm1', false)).canSpeak).toBe(true);
+    await expect(harness(match()).ticket({ id: 'x', fullName: 'X' }, 'm1', false)).rejects.toMatchObject({
+      response: { code: 'PLAYER_NOT_IN_MATCH' },
+    });
+  });
+
   it('a Karta table watcher only listens', async () => {
     const table = match({ gameMode: { playerCount: 4, rulesVersion: 'KARTA_TABLE_V1' } });
     const ticket = await harness(table).ticket({ id: 'c', fullName: 'Chala' }, 'm1');

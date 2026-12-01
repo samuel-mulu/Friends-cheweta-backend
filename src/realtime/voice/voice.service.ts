@@ -46,8 +46,8 @@ export class VoiceService {
     return Boolean(this.url && this.apiKey && this.apiSecret);
   }
 
-  /** A ticket to [matchId]'s voice room for [user]. [watching]: in the match room without playing. */
-  async ticket(user: { id: string; fullName: string }, matchId: string): Promise<VoiceTicket> {
+  /** A ticket to [matchId]'s voice room for [user]. [watching]: their socket joined the match room. */
+  async ticket(user: { id: string; fullName: string }, matchId: string, watching = true): Promise<VoiceTicket> {
     if (!this.configured) {
       throw new ServiceUnavailableException({ code: 'VOICE_NOT_CONFIGURED', message: 'Voice chat is not set up.' });
     }
@@ -71,6 +71,9 @@ export class VoiceService {
     }
 
     const canSpeak = match.participants.some((p) => p.userId === user.id);
+    if (!canSpeak && !watching) {
+      throw new ForbiddenException({ code: 'PLAYER_NOT_IN_MATCH', message: 'Join the match first.' });
+    }
     const room = `match-${matchId}`;
     const token = this.jwt.sign(
       {
