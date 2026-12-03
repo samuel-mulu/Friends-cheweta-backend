@@ -164,6 +164,7 @@ export class LobbyGateway {
       const result = await this.lobby.ready(userId, {
         tokensToWin: dto.tokensToWin,
         autoMatch: dto.autoMatch,
+        color: dto.color,
       });
       this.toLobby(result.gameModeId, 'lobby:player_ready', { player: result.player });
       // After the ack and the broadcast: the match (if any) arrives as challenge:accepted.
@@ -224,6 +225,7 @@ export class LobbyGateway {
         dto.opponentUserId,
         dto.commandId,
         dto.tokensToWin,
+        dto.color,
       );
       const challenge = result.challenge;
       for (const userId of [challenge.challengerId, challenge.opponentId]) {
@@ -293,6 +295,7 @@ export class LobbyGateway {
         dto.gameModeId,
         dto.commandId,
         dto.tokensToWin,
+        dto.color,
       );
       if (!duplicate) this.publisher.publishUser(user.id, 'challenge:created', challenge);
       return { ok: true, commandId: dto.commandId, duplicate, data: challenge };

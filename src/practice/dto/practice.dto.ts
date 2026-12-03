@@ -1,4 +1,6 @@
 import { IsIn, IsInt, IsOptional, IsUUID, Matches, Max, Min } from 'class-validator';
+import { LUDO_COLORS } from '../../games/ludo/domain/ludo.colors';
+import { LudoColor } from '../../games/ludo/domain/ludo.types';
 import {
   PRACTICE_GAMES,
   PRACTICE_LEVELS,
@@ -39,4 +41,9 @@ export class PracticeStartDto {
   @Min(2)
   @Max(4)
   players?: number;
+
+  /** Ludo colour wanted (RED, GREEN, YELLOW, BLUE); absent = drawn at random. */
+  @IsOptional()
+  @IsIn(LUDO_COLORS)
+  color?: LudoColor;
 }

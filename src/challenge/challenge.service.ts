@@ -25,6 +25,7 @@ import {
   seatsOf,
 } from './challenge.types';
 import { isAutoTable, isKartaTable, playersPerMatch } from '../gaming/player-counts';
+import { colorWishesFit, toColorWish } from '../games/ludo/domain/ludo.colors';
 
 type MatchSummary = { id: string; participants?: Array<{ userId: string; seat: number }> } & Record<
   string,
@@ -79,6 +80,17 @@ function sameAutoTerms(a: LobbyUserContext, b: LobbyUserContext): boolean {
   );
 }
 
+/**
+ * Colour wishes for a record (seat order, '' = random); nothing when nobody
+ * chose, or when they cannot share a match (then everyone is drawn at random;
+ * the lobby and pairing keep that from happening).
+ */
+function colorWishesOf(wishes: (string | undefined)[], seats: number): { colorWishes?: string[] } {
+  const colors = wishes.map(toColorWish);
+  if (!colors.some(Boolean) || !colorWishesFit(colors, seats)) return {};
+  return { colorWishes: colors.map((color) => color ?? '') };
+}
+
 @Injectable()
 export class ChallengeService {
   private readonly logger = new Logger(ChallengeService.name);
@@ -95,6 +107,8 @@ export class ChallengeService {
     opponentId: string,
     commandId: string,
     tokensToWin = 4,
+    /** Ludo colour I want; the waiting player's own choice comes first. */
+    color?: string,
   ): Promise<{ challenge: ChallengeView; duplicate: boolean }> {
     const duplicate = await this.commandResult(commandId, challengerId);
     if (duplicate) return { challenge: await this.view(duplicate.challengeId), duplicate: true };
@@ -129,6 +143,12 @@ export class ChallengeService {
       expiresAtMs: now + CHALLENGE_TTL_MS,
       // The waiting player said what they play (Ludo goal); the request plays that.
       tokensToWin: opponent.tokensToWin ?? tokensToWin,
+      // Colours: theirs if they chose one (I get the corner across, as my
+      // phone showed before I tapped Play); else mine.
+      ...colorWishesOf(
+        toColorWish(opponent.color) ? [undefined, opponent.color] : [toColorWish(color), undefined],
+        2,
+      ),
     };
 
     const result = (await this.redis.raw().eval(RESERVE_SCRIPT, {
@@ -252,6 +272,7 @@ export class ChallengeService {
           acceptingAtMs: Date.now(),
           ...(me.tokensToWin ? { tokensToWin: me.tokensToWin } : {}),
           ...(seats > 2 ? { playerIds } : {}),
+          ...colorWishesOf(await this.colorWishesFor(playerIds), seats),
         },
       );
       const result = (await this.redis.raw().eval(PAIR_SCRIPT, {
@@ -299,11 +320,14 @@ export class ChallengeService {
       .raw()
       .zRange(this.readyKey(me.gameModeId), 0, AUTO_PAIR_SCAN - 1); // oldest first
     const partners: string[] = [];
+    const wishes = [toColorWish(me.color)];
     for (const otherId of waiting) {
       if (partners.length === count) break;
       if (otherId === userId) continue;
       const other = await this.lobby.getContext(otherId);
       if (!other || !sameAutoTerms(other, me)) continue;
+      // Colours must fit: never two of one colour; 1v1 opposite corners.
+      if (!colorWishesFit([...wishes, toColorWish(other.color)], count + 1)) continue;
       if (await this.redis.raw().exists(this.pairCooldownKey(otherId, userId))) continue;
       try {
         await this.lobby.assertCanPlay([otherId], me.gameModeId);
@@ -311,8 +335,15 @@ export class ChallengeService {
         continue; // e.g. balance, or already in a match: try the next player
       }
       partners.push(otherId);
+      wishes.push(toColorWish(other.color));
     }
     return partners;
+  }
+
+  /** The colour each player asked for, in this order. */
+  private async colorWishesFor(playerIds: string[]): Promise<(string | undefined)[]> {
+    const contexts = await Promise.all(playerIds.map((id) => this.lobby.getContext(id)));
+    return contexts.map((context) => toColorWish(context?.color));
   }
 
   private async stillWaiting(userId: string): Promise<boolean> {
@@ -400,6 +431,8 @@ export class ChallengeService {
     gameModeId: string,
     commandId: string,
     tokensToWin = 4,
+    /** Ludo colour I want; my friend gets the corner across. */
+    color?: string,
   ): Promise<{ challenge: ChallengeView; duplicate: boolean }> {
     const duplicate = await this.commandResult(commandId, userId);
     if (duplicate) return { challenge: await this.view(duplicate.challengeId), duplicate: true };
@@ -411,6 +444,7 @@ export class ChallengeService {
       const record = this.newRecord('INVITE', gameModeId, userId, '', INVITE_TTL_MS, {
         inviteCode,
         tokensToWin,
+        ...colorWishesOf([toColorWish(color), undefined], 2),
       });
       if (!(await this.reserveDirect(record, [userId], this.inviteKey(inviteCode)))) continue; // code collision
       await this.storeCommand(commandId, userId, record.id);
@@ -488,6 +522,7 @@ export class ChallengeService {
         source: MATCH_SOURCE[challenge.kind ?? 'LOBBY'],
         rematchOfMatchId: challenge.sourceMatchId,
         tokensToWin: challenge.tokensToWin,
+        colorWishes: challenge.colorWishes,
       });
     } catch (error) {
       // The transaction may have committed even though the call failed.
@@ -944,6 +979,9 @@ local defaultGoal = tonumber(ARGV[6])
 local ctxs = {}
 local modeId = nil
 local goal = nil
+local colors = {}
+local chosen = {}
+local opposite = { RED = 'YELLOW', YELLOW = 'RED', GREEN = 'BLUE', BLUE = 'GREEN' }
 for i = 1, n do
   local raw = redis.call('get', KEYS[3 + i])
   if not raw then return 'LOBBY_NOT_JOINED' end
@@ -953,9 +991,16 @@ for i = 1, n do
   if ctx.autoMatch == false then return 'AUTO_MATCH_OFF' end
   local g = tonumber(ctx.tokensToWin) or defaultGoal
   if goal == nil then goal = g elseif g ~= goal then return 'DIFFERENT_TERMS' end
+  if type(ctx.color) == 'string' and ctx.color ~= '' then
+    if colors[ctx.color] then return 'DIFFERENT_TERMS' end
+    colors[ctx.color] = true
+    chosen[#chosen + 1] = ctx.color
+  end
   if redis.call('exists', KEYS[3 + n + i]) == 1 then return 'LOBBY_USER_BUSY' end
   ctxs[i] = ctx
 end
+-- 1v1: two chosen colours must be opposite corners.
+if n == 2 and #chosen == 2 and opposite[chosen[1]] ~= chosen[2] then return 'DIFFERENT_TERMS' end
 local ttl = tonumber(ARGV[4])
 redis.call('set', KEYS[1], ARGV[1], 'EX', ttl)
 for i = 1, n do

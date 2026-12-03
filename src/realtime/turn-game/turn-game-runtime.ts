@@ -291,6 +291,7 @@ export class TurnGameRuntime<
     }
     const initial = this.definition.create(match.id, ids, match.rulesVersion, {
       tokensToWin: match.tokensToWin,
+      colors: match.participants.map((participant) => participant.color),
     });
     // Players joining at once all reach here; one snapshot wins, and only its
     // creator (who gets its own object back) writes the first checkpoint.

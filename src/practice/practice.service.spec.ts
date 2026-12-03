@@ -1,3 +1,5 @@
+import { OPPOSITE_COLOR } from '../games/ludo/domain/ludo.colors';
+import { LudoColor } from '../games/ludo/domain/ludo.types';
 import { normalizeEthiopianPhone } from '../common/utils/phone.util';
 import { UserStatus } from '../generated/prisma/enums';
 import { createTestRedis } from '../test-utils/redis-test.util';
@@ -60,9 +62,12 @@ describe('PracticeService', () => {
       rulesVersion: 'LUDO_CLASSIC_V3',
     });
     expect(data.participants.create).toEqual([
-      { userId: 'human', seat: 0 },
-      { userId: 'bot-hard', seat: 1 },
+      { userId: 'human', seat: 0, color: expect.any(String) },
+      { userId: 'bot-hard', seat: 1, color: expect.any(String) },
     ]);
+    // Random colours, opposite corners (1v1).
+    const [me, bot] = data.participants.create.map((p: any) => p.color);
+    expect(OPPOSITE_COLOR[me as LudoColor]).toBe(bot);
     expect(data.entries.create.every((e: any) => e.amountMinor === 0n)).toBe(true);
     expect(h.timeouts.markJoined).toHaveBeenCalledWith('pm-1', 'bot-hard');
   });
@@ -70,13 +75,19 @@ describe('PracticeService', () => {
   it('a 4-player Ludo practice seats one bot of every level, the chosen one first', async () => {
     await h.service.start('human', 'EASY', cmd(5), 4, 'LUDO', undefined, 4);
     expect(h.created[0].participants.create).toEqual([
-      { userId: 'human', seat: 0 },
-      { userId: 'bot-easy', seat: 1 },
-      { userId: 'bot-hard', seat: 2 },
-      { userId: 'bot-normal', seat: 3 },
+      { userId: 'human', seat: 0, color: expect.any(String) },
+      { userId: 'bot-easy', seat: 1, color: expect.any(String) },
+      { userId: 'bot-hard', seat: 2, color: expect.any(String) },
+      { userId: 'bot-normal', seat: 3, color: expect.any(String) },
     ]);
+    expect(new Set(h.created[0].participants.create.map((p: any) => p.color)).size).toBe(4);
     expect(h.created[0].entries.create).toHaveLength(4);
     expect(h.timeouts.markJoined).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the colour I chose; the bot takes the corner across', async () => {
+    await h.service.start('human', 'EASY', cmd(7), 4, 'LUDO', undefined, 2, 'GREEN');
+    expect(h.created[0].participants.create.map((p: any) => p.color)).toEqual(['GREEN', 'BLUE']);
   });
 
   it('only Ludo can be practised with more players', async () => {

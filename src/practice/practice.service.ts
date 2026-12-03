@@ -10,6 +10,7 @@ import { normalizeEthiopianPhone } from '../common/utils/phone.util';
 import { Prisma } from '../generated/prisma/client';
 import { MatchEntryStatus, MatchStatus, UserStatus } from '../generated/prisma/enums';
 import { generateSessionCode } from '../match-creation/match-creation.service';
+import { assignLudoColors, toColorWish } from '../games/ludo/domain/ludo.colors';
 import { PrismaService } from '../prisma/prisma.service';
 import { MatchJoinTracker } from '../realtime/match-join-tracker';
 import { RedisService } from '../redis/redis.service';
@@ -59,6 +60,8 @@ export class PracticeService {
     requestedRules?: string,
     /** Ludo only: players at the table, me included (2–4). */
     players = 2,
+    /** Ludo only: the colour I want; absent = random. Bots take the rest. */
+    color?: string,
   ): Promise<PracticeStartResult> {
     if (players !== 2 && game !== 'LUDO') {
       throw new ConflictException({
@@ -154,7 +157,16 @@ export class PracticeService {
         const rulesVersion =
           practiceRulesFor(game, requestedRules) ??
           (game === 'LUDO' ? PRACTICE_RULES_VERSION : mode.rulesVersion);
-        const match = await this.createMatch(userId, botIds, mode, rulesVersion, tokensToWin);
+        const colors =
+          game === 'LUDO' ? assignLudoColors([toColorWish(color)], botIds.length + 1) : undefined;
+        const match = await this.createMatch(
+          userId,
+          botIds,
+          mode,
+          rulesVersion,
+          tokensToWin,
+          colors,
+        );
         for (const botId of botIds) await this.joins.markJoined(match.id, botId); // bots are always "in the room"
         const result: PracticeStartResult = {
           matchId: match.id,
@@ -180,6 +192,7 @@ export class PracticeService {
     mode: { id: string; gameId: string },
     rulesVersion: string,
     tokensToWin: number,
+    colors?: string[],
   ) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
@@ -196,7 +209,11 @@ export class PracticeService {
             source: PRACTICE_SOURCE,
             entrySecuredAt: new Date(),
             participants: {
-              create: [userId, ...botIds].map((id, seat) => ({ userId: id, seat })),
+              create: [userId, ...botIds].map((id, seat) => ({
+                userId: id,
+                seat,
+                color: colors?.[seat],
+              })),
             },
             // Zero-amount entries keep settlement's invariants identical to paid games.
             entries: {

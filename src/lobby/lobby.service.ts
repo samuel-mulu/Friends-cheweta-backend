@@ -10,6 +10,7 @@ import { UserStatus } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { isAutoTable, isRoomSize, RETIRED_RULES } from '../gaming/player-counts';
+import { toColorWish } from '../games/ludo/domain/ludo.colors';
 import { LobbyRooms } from './lobby-rooms';
 import {
   CUSTOM_CODE_SUFFIX,
@@ -23,6 +24,25 @@ import {
   LobbySnapshot,
   LobbyUserContext,
 } from './lobby.types';
+
+// KEYS: claim holderContext  ARGV: me expectedHolder ttl modeId goal color
+// The holder still counts if they are ready (or matched) here, at this goal,
+// with this colour; otherwise the claim is stale and becomes mine.
+const CLAIM_COLOR_SCRIPT = `
+local current = redis.call('get', KEYS[1]) or ''
+if current ~= ARGV[2] then return 'RETRY' end
+if current ~= '' and current ~= ARGV[1] then
+  local raw = redis.call('get', KEYS[2])
+  if raw then
+    local ctx = cjson.decode(raw)
+    local goal = tonumber(ctx.tokensToWin) or 4
+    if ctx.state ~= 'ONLINE' and ctx.gameModeId == ARGV[4] and tostring(goal) == ARGV[5] and ctx.color == ARGV[6] then
+      return 'COLOR_TAKEN'
+    end
+  end
+end
+redis.call('set', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
+return 'OK'`;
 
 @Injectable()
 export class LobbyService {
@@ -248,9 +268,7 @@ export class LobbyService {
     rulesVersion?: string,
     playerCount = 2,
   ) {
-    const ofType = game.modes.filter(
-      (mode) => !rulesVersion || mode.rulesVersion === rulesVersion,
-    );
+    const ofType = game.modes.filter((mode) => !rulesVersion || mode.rulesVersion === rulesVersion);
     const sized = ofType.filter((mode) => mode.playerCount === playerCount);
     // A room size players choose themselves: modelled on the type's 1v1 stake.
     const ofRules =
@@ -397,6 +415,18 @@ export class LobbyService {
         message: 'You cannot ready while busy.',
       });
     const mode = await this.assertCanPlay([userId], context.gameModeId);
+    const ludo = mode.game.code === 'LUDO';
+    const tokensToWin = ludo ? (prefs.tokensToWin ?? DEFAULT_TOKENS_TO_WIN) : undefined;
+    const color = ludo ? toColorWish(prefs.color) : undefined;
+    // A 3–4 player room: a colour is one player's at a time (first come).
+    if (color && isAutoTable(mode)) {
+      await this.claimRoomColor(
+        userId,
+        context.gameModeId,
+        tokensToWin ?? DEFAULT_TOKENS_TO_WIN,
+        color,
+      );
+    }
 
     const readyAt = new Date().toISOString();
     const next: LobbyUserContext = {
@@ -405,8 +435,8 @@ export class LobbyService {
       readyAt,
       // A 3–4 player table only fills automatically.
       autoMatch: isAutoTable(mode) ? true : (prefs.autoMatch ?? true),
-      tokensToWin:
-        mode.game.code === 'LUDO' ? (prefs.tokensToWin ?? DEFAULT_TOKENS_TO_WIN) : undefined,
+      tokensToWin,
+      color,
     };
     await this.redis
       .raw()
@@ -534,6 +564,7 @@ export class LobbyService {
         ...(context.state !== 'ONLINE' && context.autoMatch !== undefined
           ? { autoMatch: context.autoMatch }
           : {}),
+        ...(context.state !== 'ONLINE' && context.color ? { color: context.color } : {}),
         ...(viewerUserId === userId ? { isSelf: true } : {}),
       });
     }
@@ -659,6 +690,40 @@ export class LobbyService {
   private readyKey(gameModeId: string): string {
     return this.redis.key('lobby', gameModeId, 'ready');
   }
+  /**
+   * Take [color] in the room at this stake and goal, or fail with COLOR_TAKEN
+   * when another player there (still ready or matched, same colour) holds
+   * it. Atomic, so two players tapping at once cannot both get it; a claim
+   * left by someone who has since moved on is simply taken over.
+   */
+  private async claimRoomColor(
+    userId: string,
+    gameModeId: string,
+    goal: number,
+    color: string,
+  ): Promise<void> {
+    const claimKey = this.redis.key('lobby', gameModeId, 'color', String(goal), color);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const holder = (await this.redis.raw().get(claimKey)) ?? '';
+      const result = (await this.redis.raw().eval(CLAIM_COLOR_SCRIPT, {
+        keys: [claimKey, this.userKey(holder || userId)],
+        arguments: [userId, holder, String(LOBBY_TTL_SECONDS), gameModeId, String(goal), color],
+      })) as string;
+      if (result === 'OK') return;
+      if (result === 'COLOR_TAKEN') {
+        throw new ConflictException({
+          code: 'COLOR_TAKEN',
+          message: 'Someone in this room already plays that colour. Pick another one.',
+        });
+      }
+      // RETRY: the claim changed hands while we looked.
+    }
+    throw new ConflictException({
+      code: 'COLOR_TAKEN',
+      message: 'That colour was just taken. Pick another one.',
+    });
+  }
+
   private userKey(userId: string): string {
     return this.redis.key('lobby', 'user', userId);
   }

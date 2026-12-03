@@ -667,3 +667,58 @@ describe('ChallengeService: 4-player table (real Redis Lua)', () => {
     });
   });
 });
+
+/** A, B and C are READY (in that order); each may ask for a Ludo colour. */
+describe('ChallengeService: Ludo colours (real Redis Lua)', () => {
+  let h: Awaited<ReturnType<typeof createHarness>>;
+  beforeEach(async () => {
+    h = await createHarness();
+  });
+  afterEach(async () => {
+    await h.cleanup();
+  });
+  const setColor = async (userId: string, color: string | undefined) => {
+    const context = await h.lobby.getContext(userId);
+    await h.redis
+      .raw()
+      .set(h.redis.key('lobby', 'user', userId), JSON.stringify({ ...context, color }), {
+        EX: 180,
+      });
+  };
+
+  it('nobody chose: no wishes, the match draws the colours', async () => {
+    const { challenge } = await h.service.create('A', 'B', cmd());
+    expect(challenge.colorWishes).toBeUndefined();
+  });
+
+  it("the waiting player's colour is kept; the challenger gets the corner across", async () => {
+    await setColor('B', 'RED');
+    const { challenge } = await h.service.create('A', 'B', cmd(), 4, 'RED');
+    expect(challenge.colorWishes).toEqual(['', 'RED']);
+    await h.service.accept('B', challenge.id, cmd());
+    expect(h.matchCreation.createSecuredMatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ colorWishes: ['', 'RED'] }),
+    );
+  });
+
+  it("when the waiting player is on random, the challenger's colour is used", async () => {
+    const { challenge } = await h.service.create('A', 'B', cmd(), 4, 'GREEN');
+    expect(challenge.colorWishes).toEqual(['GREEN', '']);
+  });
+
+  it('auto-match never pairs colours that cannot share a 1v1', async () => {
+    await setColor('A', 'RED'); // the same colour as C
+    await setColor('B', 'GREEN'); // side by side with C's red
+    await setColor('C', 'RED');
+    expect(await h.service.autoPair('C')).toBeNull();
+
+    await setColor('B', 'YELLOW'); // across from red: fits
+    expect((await h.service.autoPair('C'))?.challenge).toMatchObject({
+      challengerId: 'B',
+      opponentId: 'C',
+    });
+    expect(h.matchCreation.createSecuredMatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ colorWishes: ['YELLOW', 'RED'] }),
+    );
+  });
+});

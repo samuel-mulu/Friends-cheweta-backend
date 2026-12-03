@@ -1,4 +1,6 @@
-import { IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { LUDO_COLORS } from '../../games/ludo/domain/ludo.colors';
+import { LudoColor } from '../../games/ludo/domain/ludo.types';
 
 export class ChallengeCreateDto {
   @IsUUID()
@@ -13,6 +15,11 @@ export class ChallengeCreateDto {
   @Min(1)
   @Max(4)
   tokensToWin?: number;
+
+  /** Ludo colour wanted (RED, GREEN, YELLOW, BLUE); absent = random. */
+  @IsOptional()
+  @IsIn(LUDO_COLORS)
+  color?: LudoColor;
 }
 
 export class ChallengeCommandDto {
@@ -44,6 +51,11 @@ export class InviteCreateDto {
   @Min(1)
   @Max(4)
   tokensToWin?: number;
+
+  /** Ludo colour wanted (RED, GREEN, YELLOW, BLUE); absent = random. */
+  @IsOptional()
+  @IsIn(LUDO_COLORS)
+  color?: LudoColor;
 }
 
 export class InviteJoinDto {

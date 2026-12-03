@@ -35,6 +35,8 @@ export type CommandBody<C> = C extends unknown
 export type TurnGameCreateOptions = {
   /** Ludo "first to N home"; ignored by games without the notion. */
   tokensToWin?: number;
+  /** Ludo colours in seat order (from the participants); ignored elsewhere. */
+  colors?: (string | null)[];
 };
 
 export interface TurnGameDefinition<

@@ -1,4 +1,5 @@
 import { LUDO_BASE_PROGRESS } from './ludo.board';
+import { LUDO_COLORS, colorWishesFit, isLudoColor } from './ludo.colors';
 import { LUDO_CLASSIC_V1, LudoRulesVersion } from './ludo.rules';
 import {
   LudoColor,
@@ -25,6 +26,12 @@ export function isValidTokensToWin(value: unknown): value is number {
 export type LudoMatchOptions = {
   /** First to N tokens home (1-4). Default: all four. */
   tokensToWin?: number;
+  /**
+   * Each player's colour, in the same order as the user ids (decided when the
+   * match was created: drawn at random or agreed). Absent or invalid: the
+   * classic seat order (older matches).
+   */
+  colors?: readonly (string | null | undefined)[];
 };
 
 function colorsForPlayerCount(count: number): LudoColor[] {
@@ -48,8 +55,14 @@ export function createInitialLudoState(
     throw new RangeError('Ludo requires 2 to 4 players.');
   }
 
-  const colors = colorsForPlayerCount(userIds.length);
-  const players: LudoPlayerState[] = userIds.map((userId, playerIndex) => {
+  const given = options.colors;
+  const agreed =
+    given !== undefined &&
+    given.length === userIds.length &&
+    given.every(isLudoColor) &&
+    colorWishesFit(given, userIds.length);
+  const colors = agreed ? (given as LudoColor[]) : colorsForPlayerCount(userIds.length);
+  const unordered: LudoPlayerState[] = userIds.map((userId, playerIndex) => {
     const color = colors[playerIndex];
     return {
       userId,
@@ -63,6 +76,12 @@ export function createInitialLudoState(
       })),
     };
   });
+
+  // Turns go clockwise around the board (red, green, yellow, blue), whoever
+  // sits where.
+  const players = [...unordered].sort(
+    (a, b) => LUDO_COLORS.indexOf(a.color) - LUDO_COLORS.indexOf(b.color),
+  );
 
   return {
     rulesVersion,

@@ -36,6 +36,11 @@ export type ChallengeRecord = {
   /** "First to N home" (1-4); absent = 4. Copied to the match on accept. */
   tokensToWin?: number;
   /**
+   * Ludo colours asked for, in seat order ('' = random). The match keeps these
+   * and draws the rest when it is created. Absent: everyone random.
+   */
+  colorWishes?: string[];
+  /**
    * A 3–4 player table (AUTO only): every seat in seat order, challenger
    * first. Absent on 1v1 records, whose seats are challenger and opponent.
    */

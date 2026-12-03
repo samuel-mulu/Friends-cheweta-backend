@@ -23,6 +23,11 @@ export type LobbyReadyPrefs = {
   tokensToWin?: number;
   /** Start a match on its own with the next player ready at the same terms (default on). */
   autoMatch?: boolean;
+  /**
+   * Ludo colour the player asked for (RED, GREEN, YELLOW, BLUE); absent =
+   * random. Shown to others before they commit, so playing them agrees to it.
+   */
+  color?: string;
 };
 
 /** Ludo goal when the player did not say: all four home. */

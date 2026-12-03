@@ -61,6 +61,7 @@ export const LUDO_GAME: TurnGameDefinition<
       rulesVersion as LudoRulesVersion,
       {
         tokensToWin: options.tokensToWin,
+        colors: options.colors,
       },
     ).getState(),
   execute: (state, command) => {

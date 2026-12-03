@@ -388,6 +388,9 @@ model MatchParticipant {
   matchId        String
   userId         String
   seat           Int
+  /// Ludo colour (RED, GREEN, YELLOW, BLUE), decided when the match is created:
+  /// drawn at random or agreed in the lobby. Null for other games and older matches.
+  color          String?
   resultPosition Int?
   joinedAt       DateTime @default(now())
   finishedAt     DateTime?

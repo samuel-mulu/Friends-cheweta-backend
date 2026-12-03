@@ -20,6 +20,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 import { WalletService } from '../wallet/wallet.service';
 import { isKartaTable, playersPerMatch, supportsPlayerCount } from '../gaming/player-counts';
+import { ColorWish, assignLudoColors, toColorWish } from '../games/ludo/domain/ludo.colors';
 
 /** Paid matches come from a challenge, a rematch or an invite (never PRACTICE). */
 export type MatchSource = Exclude<PrismaMatchSource, 'PRACTICE'>;
@@ -40,6 +41,11 @@ type CreateSecuredMatchInput = {
   rematchOfMatchId?: string;
   /** "First to N home" (1-4); default 4. */
   tokensToWin?: number;
+  /**
+   * Ludo: the colour each seat asked for (same order as playerIds; empty or
+   * absent = random). The final colours are decided here and stored.
+   */
+  colorWishes?: readonly (string | undefined)[];
   /** Karta table rounds only: the table's current (possibly raised) stake. */
   stakeAmountMinor?: bigint;
 };
@@ -126,6 +132,17 @@ export class MatchCreationService {
           await this.assertPlayersEligible(tx, input.playerIds, stake);
           await this.assertNoActiveMatch(tx, input.playerIds);
 
+          // Ludo colours: wishes kept (agreed in the lobby), the rest drawn now.
+          const colors =
+            mode.game.code === 'LUDO'
+              ? assignLudoColors(
+                  input.playerIds.map((_, seat): ColorWish =>
+                    toColorWish(input.colorWishes?.[seat]),
+                  ),
+                  input.playerIds.length,
+                )
+              : undefined;
+
           // One statement creates the match READY with participants and entry
           // rows; the wallet locks below join the same transaction, so any
           // failure rolls everything back.
@@ -145,7 +162,11 @@ export class MatchCreationService {
               source: input.source,
               rematchOfMatchId: input.rematchOfMatchId,
               participants: {
-                create: input.playerIds.map((userId, seat) => ({ userId, seat })),
+                create: input.playerIds.map((userId, seat) => ({
+                  userId,
+                  seat,
+                  color: colors?.[seat],
+                })),
               },
               entries: {
                 create: input.playerIds.map((userId) => ({

@@ -1,4 +1,16 @@
-import { IsBoolean, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
+import { LUDO_COLORS } from '../../games/ludo/domain/ludo.colors';
+import { LudoColor } from '../../games/ludo/domain/ludo.types';
 
 export class LobbyJoinDto {
   @IsUUID()
@@ -64,4 +76,9 @@ export class LobbyReadyDto {
   @IsOptional()
   @IsBoolean()
   autoMatch?: boolean;
+
+  /** Ludo colour wanted (RED, GREEN, YELLOW, BLUE); absent = random. Other games ignore it. */
+  @IsOptional()
+  @IsIn(LUDO_COLORS)
+  color?: LudoColor;
 }

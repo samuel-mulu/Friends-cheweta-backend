@@ -1,0 +1,72 @@
+import { assignLudoColors, colorWishesFit, OPPOSITE_COLOR } from './ludo.colors';
+import { createInitialLudoState } from './ludo.state';
+import { LudoColor } from './ludo.types';
+
+const { RED, GREEN, YELLOW, BLUE } = LudoColor;
+
+describe('Ludo colours', () => {
+  it('1v1 always sits in opposite corners', () => {
+    for (let i = 0; i < 200; i += 1) {
+      const [a, b] = assignLudoColors([undefined, undefined], 2);
+      expect(OPPOSITE_COLOR[a]).toBe(b);
+    }
+  });
+
+  it('random draws every pairing and both sides', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 400; i += 1)
+      seen.add(assignLudoColors([undefined, undefined], 2).join('-'));
+    expect(seen).toEqual(new Set(['RED-YELLOW', 'YELLOW-RED', 'GREEN-BLUE', 'BLUE-GREEN']));
+  });
+
+  it('keeps a wish and gives the other player the corner across', () => {
+    expect(assignLudoColors([GREEN, undefined], 2)).toEqual([GREEN, BLUE]);
+    expect(assignLudoColors([undefined, YELLOW], 2)).toEqual([RED, YELLOW]);
+  });
+
+  it('rooms keep every distinct wish and draw the rest from the free colours', () => {
+    for (let i = 0; i < 100; i += 1) {
+      const colors = assignLudoColors([BLUE, undefined, RED], 3);
+      expect(colors[0]).toBe(BLUE);
+      expect(colors[2]).toBe(RED);
+      expect([GREEN, YELLOW]).toContain(colors[1]);
+      const four = assignLudoColors([undefined, YELLOW, undefined, undefined], 4);
+      expect(new Set(four).size).toBe(4);
+      expect(four[1]).toBe(YELLOW);
+    }
+  });
+
+  it('a repeated wish never gives two players one colour', () => {
+    const colors = assignLudoColors([RED, RED, undefined], 3);
+    expect(colors[0]).toBe(RED);
+    expect(new Set(colors).size).toBe(3);
+  });
+
+  it('knows which wishes can share a match', () => {
+    expect(colorWishesFit([RED, YELLOW], 2)).toBe(true);
+    expect(colorWishesFit([RED, GREEN], 2)).toBe(false); // side by side: unfair in 1v1
+    expect(colorWishesFit([RED, RED], 2)).toBe(false);
+    expect(colorWishesFit([RED, undefined], 2)).toBe(true);
+    expect(colorWishesFit([RED, GREEN, undefined], 3)).toBe(true);
+    expect(colorWishesFit([BLUE, undefined, BLUE], 4)).toBe(false);
+  });
+
+  it('the game uses the given colours and turns go clockwise around the board', () => {
+    const state = createInitialLudoState('m1', ['a', 'b', 'c'], undefined, {
+      colors: [BLUE, RED, GREEN],
+    });
+    expect(state.players.map((p) => [p.userId, p.color])).toEqual([
+      ['b', RED],
+      ['c', GREEN],
+      ['a', BLUE],
+    ]);
+    expect(state.players.find((p) => p.userId === 'a')!.tokens.every((t) => t.color === BLUE)).toBe(
+      true,
+    );
+  });
+
+  it('older matches without colours keep the classic seat order', () => {
+    const state = createInitialLudoState('m1', ['a', 'b'], undefined, { colors: [null, null] });
+    expect(state.players.map((p) => p.color)).toEqual([RED, YELLOW]);
+  });
+});

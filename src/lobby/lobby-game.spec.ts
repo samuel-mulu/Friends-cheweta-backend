@@ -265,4 +265,55 @@ describe('LobbyService game lobby (every stake of a game)', () => {
       expect(snapshot.stakes.map((s) => s.stakeAmountMinor)).toEqual(['1000', '2000']);
     });
   });
+
+  describe('Ludo colours', () => {
+    beforeEach(() => {
+      // A 3-player room stake.
+      h.modes.push({
+        id: 'ludo-room',
+        gameId: GAME.id,
+        stakeAmountMinor: 1000n,
+        enabled: true,
+        code: 'L10_3P',
+        name: 'Ludo 10 (3 players)',
+        custom: false,
+        playerCount: 3,
+        platformFeeBps: 0,
+        turnDurationSeconds: 30,
+        rulesVersion: 'V3',
+      });
+    });
+
+    it('a ready player shows the colour they chose; no choice means random', async () => {
+      await h.lobby.joinGame('A', 'LUDO', 'ludo-10');
+      expect((await h.lobby.ready('A', { color: 'GREEN' })).player.color).toBe('GREEN');
+      await h.lobby.joinGame('B', 'LUDO', 'ludo-10');
+      expect((await h.lobby.ready('B')).player.color).toBeUndefined();
+    });
+
+    it('in a room a colour belongs to one player: the next one must pick another', async () => {
+      await h.lobby.joinGame('A', 'LUDO', 'ludo-room');
+      await h.lobby.ready('A', { color: 'RED' });
+      await h.lobby.joinGame('B', 'LUDO', 'ludo-room');
+      await expect(h.lobby.ready('B', { color: 'RED' })).rejects.toMatchObject({
+        response: { code: 'COLOR_TAKEN' },
+      });
+      expect((await h.lobby.ready('B', { color: 'BLUE' })).player.color).toBe('BLUE');
+    });
+
+    it('a colour is free again once its player leaves the room', async () => {
+      await h.lobby.joinGame('A', 'LUDO', 'ludo-room');
+      await h.lobby.ready('A', { color: 'RED' });
+      await h.lobby.unready('A');
+      await h.lobby.joinGame('B', 'LUDO', 'ludo-room');
+      expect((await h.lobby.ready('B', { color: 'RED' })).player.color).toBe('RED');
+    });
+
+    it('rooms at another goal keep their own colours', async () => {
+      await h.lobby.joinGame('A', 'LUDO', 'ludo-room');
+      await h.lobby.ready('A', { color: 'RED', tokensToWin: 4 });
+      await h.lobby.joinGame('B', 'LUDO', 'ludo-room');
+      expect((await h.lobby.ready('B', { color: 'RED', tokensToWin: 2 })).player.color).toBe('RED');
+    });
+  });
 });
