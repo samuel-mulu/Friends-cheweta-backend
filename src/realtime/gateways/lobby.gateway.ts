@@ -1,3 +1,4 @@
+import { seatsOf } from '../../challenge/challenge.types';
 import { UseFilters, UsePipes, ValidationPipe } from '@nestjs/common';
 import {
   ConnectedSocket,
@@ -274,8 +275,12 @@ export class LobbyGateway {
         dto.commandId,
       );
       if (!duplicate) {
-        this.publisher.publishUser(challenge.challengerId, 'challenge:created', challenge);
-        this.publisher.publishUser(challenge.opponentId, 'challenge:received', challenge);
+        // Everyone of the last match (2–4 players) is asked.
+        for (const userId of seatsOf(challenge)) {
+          const event =
+            userId === challenge.challengerId ? 'challenge:created' : 'challenge:received';
+          this.publisher.publishUser(userId, event, challenge);
+        }
       }
       return { ok: true, commandId: dto.commandId, duplicate, data: challenge };
     } catch (error) {

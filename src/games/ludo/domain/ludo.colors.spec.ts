@@ -1,4 +1,4 @@
-import { assignLudoColors, colorWishesFit, OPPOSITE_COLOR } from './ludo.colors';
+import { assignLudoColors, colorWishesFit, OPPOSITE_COLOR, rotateColors } from './ludo.colors';
 import { createInitialLudoState } from './ludo.state';
 import { LudoColor } from './ludo.types';
 
@@ -68,5 +68,18 @@ describe('Ludo colours', () => {
   it('older matches without colours keep the classic seat order', () => {
     const state = createInitialLudoState('m1', ['a', 'b'], undefined, { colors: [null, null] });
     expect(state.players.map((p) => p.color)).toEqual([RED, YELLOW]);
+  });
+
+  it('a rematch moves everyone one corner clockwise; 1v1 stays across', () => {
+    expect(rotateColors([RED, YELLOW], [RED, YELLOW])).toEqual([GREEN, BLUE]);
+    expect(rotateColors([BLUE, GREEN], [RED, YELLOW])).toEqual([RED, YELLOW]);
+    expect(rotateColors([RED, GREEN, YELLOW], [RED, GREEN, YELLOW])).toEqual([GREEN, YELLOW, BLUE]);
+    expect(rotateColors([RED, GREEN, YELLOW, BLUE], [])).toEqual([GREEN, YELLOW, BLUE, RED]);
+  });
+
+  it('a match from before colours were stored rotates from the classic seats', () => {
+    expect(rotateColors([null, null], [RED, YELLOW])).toEqual([GREEN, BLUE]);
+    // A stored 1v1 that is not across (impossible today) is not trusted either.
+    expect(rotateColors([RED, GREEN], [RED, YELLOW])).toEqual([GREEN, BLUE]);
   });
 });

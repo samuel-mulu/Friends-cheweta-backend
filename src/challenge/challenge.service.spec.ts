@@ -722,3 +722,93 @@ describe('ChallengeService: Ludo colours (real Redis Lua)', () => {
     );
   });
 });
+
+/** A, B and C just finished a 3-player Ludo room (red, green, yellow). */
+describe('ChallengeService: rematch of a 3–4 player room (real Redis Lua)', () => {
+  let h: Awaited<ReturnType<typeof createHarness>>;
+  beforeEach(async () => {
+    h = await createHarness(3, ['A', 'B', 'C']);
+    h.finishedMatches.set('room-1', {
+      status: 'FINISHED',
+      gameModeId: MODE,
+      finishedAt: new Date(Date.now() - 1_000),
+      tokensToWin: 2,
+      participants: [
+        { userId: 'A', seat: 0, color: 'RED' },
+        { userId: 'B', seat: 1, color: 'GREEN' },
+        { userId: 'C', seat: 2, color: 'YELLOW' },
+      ],
+    });
+  });
+  afterEach(async () => {
+    await h.cleanup();
+  });
+
+  it('asks everyone; colours move one corner clockwise; the goal stays', async () => {
+    const { challenge } = await h.service.createRematch('B', 'room-1', cmd());
+    expect(challenge).toMatchObject({
+      kind: 'REMATCH',
+      challengerId: 'B',
+      playerIds: ['A', 'B', 'C'],
+      acceptedIds: ['B'],
+      tokensToWin: 2,
+      colorWishes: ['GREEN', 'YELLOW', 'BLUE'],
+    });
+    expect(challenge.playerNames).toEqual({ A: 'Player A', B: 'Player B', C: 'Player C' });
+    for (const id of ['A', 'C']) expect((await h.service.activeForUser(id))?.id).toBe(challenge.id);
+  });
+
+  it('starts only when the last player says yes, once', async () => {
+    const { challenge } = await h.service.createRematch('A', 'room-1', cmd());
+
+    const first = await h.service.accept('B', challenge.id, cmd());
+    expect(first.event).toBe('challenge:updated');
+    expect(first.challenge.acceptedIds).toEqual(['A', 'B']);
+    expect(h.matchCreation.createSecuredMatch).not.toHaveBeenCalled();
+
+    // Saying yes twice changes nothing.
+    expect((await h.service.accept('B', challenge.id, cmd())).duplicate).toBe(true);
+
+    const last = await h.service.accept('C', challenge.id, cmd());
+    expect(last.event).toBe('challenge:accepted');
+    expect(h.matchCreation.createSecuredMatch).toHaveBeenCalledTimes(1);
+    expect(h.matchCreation.createSecuredMatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        playerIds: ['A', 'B', 'C'],
+        source: 'REMATCH',
+        rematchOfMatchId: 'room-1',
+        tokensToWin: 2,
+        colorWishes: ['GREEN', 'YELLOW', 'BLUE'],
+      }),
+    );
+  });
+
+  it('two last yeses at the same moment create one match', async () => {
+    const { challenge } = await h.service.createRematch('A', 'room-1', cmd());
+    await Promise.allSettled([
+      h.service.accept('B', challenge.id, cmd()),
+      h.service.accept('C', challenge.id, cmd()),
+    ]);
+    expect(h.matchCreation.createSecuredMatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('one no ends it for everyone, and says who', async () => {
+    const { challenge } = await h.service.createRematch('A', 'room-1', cmd());
+    await h.service.accept('B', challenge.id, cmd());
+    const declined = await h.service.reject('C', challenge.id, cmd());
+    expect(declined.event).toBe('challenge:rejected');
+    expect(declined.challenge.endedBy).toBe('C');
+    for (const id of ['A', 'B', 'C']) expect(await h.service.activeForUser(id)).toBeNull();
+    expect(h.matchCreation.createSecuredMatch).not.toHaveBeenCalled();
+  });
+
+  it('only players of that match can answer', async () => {
+    const { challenge } = await h.service.createRematch('A', 'room-1', cmd());
+    await expect(h.service.accept('D', challenge.id, cmd())).rejects.toMatchObject({
+      response: { code: 'CHALLENGE_NOT_OPPONENT' },
+    });
+    await expect(h.service.reject('A', challenge.id, cmd())).rejects.toMatchObject({
+      response: { code: 'CHALLENGE_NOT_OPPONENT' },
+    }); // the offerer cancels instead
+  });
+});

@@ -41,6 +41,11 @@ export type ChallengeRecord = {
    */
   colorWishes?: string[];
   /**
+   * REMATCH of 3–4 players: who has said yes so far (the offerer first). The
+   * match starts when everyone has; anyone saying no ends it for all.
+   */
+  acceptedIds?: string[];
+  /**
    * A 3–4 player table (AUTO only): every seat in seat order, challenger
    * first. Absent on 1v1 records, whose seats are challenger and opponent.
    */
@@ -54,11 +59,20 @@ export const seatsOf = (record: ChallengeRecord): string[] =>
 export type ChallengeView = ChallengeRecord & {
   challengerName?: string;
   opponentName?: string;
+  /** Who declined or cancelled (so the others can be told who). */
+  endedBy?: string;
+  /** Every player's name (3–4 player rematches list everyone). */
+  playerNames?: Record<string, string>;
   match?: { id: string } & Record<string, unknown>;
 };
 
 export type ChallengeEventName =
-  'challenge:accepted' | 'challenge:rejected' | 'challenge:cancelled' | 'challenge:expired';
+  | 'challenge:accepted'
+  | 'challenge:rejected'
+  | 'challenge:cancelled'
+  | 'challenge:expired'
+  /** A group rematch got one more yes (still waiting for the others). */
+  | 'challenge:updated';
 
 /** Everything the realtime layer must broadcast after a challenge resolves. */
 export type ChallengeTransition = {

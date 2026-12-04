@@ -85,3 +85,24 @@ export function assignLudoColors(
     return drawn;
   });
 }
+
+/** One corner clockwise: red → green → yellow → blue → red. */
+export function nextColor(color: LudoColor): LudoColor {
+  return LUDO_COLORS[(LUDO_COLORS.indexOf(color) + 1) % LUDO_COLORS.length];
+}
+
+/**
+ * A rematch's colours: every player moves one corner clockwise, so over a
+ * few games everyone plays from every corner. Rotating all players together
+ * keeps 1v1 in opposite corners and never gives two players one colour.
+ * [previous] is each player's last colour (null for matches from before
+ * colours were stored: [classic] fills those in).
+ */
+export function rotateColors(
+  previous: readonly (string | null | undefined)[],
+  classic: readonly LudoColor[],
+): LudoColor[] {
+  const known = previous.every(isLudoColor) && colorWishesFit(previous, previous.length);
+  const from = known ? (previous as LudoColor[]) : classic;
+  return from.map(nextColor);
+}

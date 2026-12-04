@@ -34,7 +34,8 @@ export type LudoMatchOptions = {
   colors?: readonly (string | null | undefined)[];
 };
 
-function colorsForPlayerCount(count: number): LudoColor[] {
+/** The classic colours by seat (matches from before colours were stored). */
+export function colorsForPlayerCount(count: number): LudoColor[] {
   if (count === 2) return [LudoColor.RED, LudoColor.YELLOW];
   if (count === 3) return [LudoColor.RED, LudoColor.GREEN, LudoColor.YELLOW];
   if (count === 4) return [LudoColor.RED, LudoColor.GREEN, LudoColor.YELLOW, LudoColor.BLUE];

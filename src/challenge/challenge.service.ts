@@ -25,7 +25,8 @@ import {
   seatsOf,
 } from './challenge.types';
 import { isAutoTable, isKartaTable, playersPerMatch } from '../gaming/player-counts';
-import { colorWishesFit, toColorWish } from '../games/ludo/domain/ludo.colors';
+import { colorWishesFit, rotateColors, toColorWish } from '../games/ludo/domain/ludo.colors';
+import { colorsForPlayerCount } from '../games/ludo/domain/ludo.state';
 
 type MatchSummary = { id: string; participants?: Array<{ userId: string; seat: number }> } & Record<
   string,
@@ -205,6 +206,7 @@ export class ChallengeService {
       });
 
     const challenge = await this.requireRecord(challengeId);
+    if (seatsOf(challenge).length > 2) return this.acceptGroup(challenge, userId, commandId);
     if (challenge.opponentId !== userId)
       throw new ForbiddenException({
         code: 'CHALLENGE_NOT_OPPONENT',
@@ -357,8 +359,10 @@ export class ChallengeService {
   }
 
   /**
-   * Offer a rematch to the other player of a recently finished match. Uses
-   * the same accept/reject/cancel/expiry path as lobby challenges.
+   * Offer a rematch to everyone of a recently finished match (2–4 players):
+   * the same stake and goal, everyone must say yes, and in Ludo every player
+   * moves one corner clockwise. Uses the same accept/reject/cancel/expiry path
+   * as lobby challenges; with 3–4 players each yes is counted (acceptGroup).
    */
   async createRematch(
     userId: string,
@@ -376,12 +380,13 @@ export class ChallengeService {
         finishedAt: true,
         source: true,
         tokensToWin: true,
-        participants: { select: { userId: true } },
+        participants: { select: { userId: true, seat: true, color: true } },
       },
     });
     if (!match)
       throw new NotFoundException({ code: 'MATCH_NOT_FOUND', message: 'Match not found.' });
-    const playerIds = match.participants.map((participant) => participant.userId);
+    const seated = [...match.participants].sort((a, b) => (a.seat ?? 0) - (b.seat ?? 0));
+    const playerIds = seated.map((participant) => participant.userId);
     if (!playerIds.includes(userId)) {
       throw new ForbiddenException({
         code: 'MATCH_ACCESS_DENIED',
@@ -391,7 +396,7 @@ export class ChallengeService {
     // Practice games restart from Practice ("Play again"), not as a rematch.
     if (
       match.status !== MatchStatus.FINISHED ||
-      playerIds.length !== 2 ||
+      playerIds.length < 2 ||
       match.source === 'PRACTICE'
     ) {
       throw new ConflictException({
@@ -406,21 +411,33 @@ export class ChallengeService {
       });
     }
     const opponentId = playerIds.find((id) => id !== userId)!;
-    const mode = await this.lobby.assertCanPlay([userId, opponentId], match.gameModeId);
-    // A Karta table carries on by itself; a 3–4 player table refills itself.
-    if (isAutoTable(mode) || isKartaTable(mode.rulesVersion)) {
+    const mode = await this.lobby.assertCanPlay(playerIds, match.gameModeId);
+    // A Karta table carries on round after round by itself.
+    if (isKartaTable(mode.rulesVersion)) {
       throw new ConflictException({
         code: 'REMATCH_NOT_AVAILABLE',
         message: 'Tables start again from the lobby.',
       });
     }
 
+    // Ludo: everyone one corner clockwise, keyed by player (1v1 seats the
+    // offerer first, so the order may differ from the last match).
+    const rotated = rotateColors(
+      seated.map((participant) => participant.color),
+      colorsForPlayerCount(seated.length),
+    );
+    const nextColorOf = new Map(playerIds.map((id, seat) => [id, rotated[seat]]));
+    const group = playerIds.length > 2;
     // A rematch is the same game again, goal included.
     const record = this.newRecord('REMATCH', match.gameModeId, userId, opponentId, REMATCH_TTL_MS, {
       sourceMatchId: matchId,
       tokensToWin: match.tokensToWin,
+      ...(group ? { playerIds, acceptedIds: [userId] } : {}),
     });
-    await this.reserveDirect(record, [userId, opponentId]);
+    if (mode.game.code === 'LUDO') {
+      record.colorWishes = seatsOf(record).map((id) => nextColorOf.get(id) ?? '');
+    }
+    await this.reserveDirect(record, seatsOf(record));
     await this.storeCommand(commandId, userId, record.id);
     return { challenge: await this.toView(record), duplicate: false };
   }
@@ -503,6 +520,46 @@ export class ChallengeService {
     if (claim !== 'OK')
       throw new ConflictException({ code: claim, message: 'Invite is no longer available.' });
     return this.completeAccept({ ...challenge, opponentId: userId }, userId, commandId);
+  }
+
+  /**
+   * A 3–4 player rematch: count my yes atomically. The last yes moves it to
+   * ACCEPTING and creates the match (once, whoever is last); until then
+   * everyone is told who is in (`challenge:updated`). Saying yes twice is
+   * harmless.
+   */
+  private async acceptGroup(
+    challenge: ChallengeRecord,
+    userId: string,
+    commandId: string,
+  ): Promise<ChallengeTransition & { duplicate: boolean }> {
+    const seats = seatsOf(challenge);
+    if (!seats.includes(userId))
+      throw new ForbiddenException({
+        code: 'CHALLENGE_NOT_OPPONENT',
+        message: 'You are not part of this rematch.',
+      });
+    const vote = (await this.redis.raw().eval(VOTE_SCRIPT, {
+      keys: [this.challengeKey(challenge.id), ...seats.map((id) => this.reservationKey(id))],
+      arguments: [challenge.id, userId, String(Date.now()), String(RECORD_TTL_SECONDS)],
+    })) as string;
+    if (vote === 'CHALLENGE_EXPIRED') {
+      const expired = await this.finish(challenge, 'EXPIRED', 'challenge:expired');
+      throw new ChallengeAcceptFailedError(
+        new ConflictException({ code: 'CHALLENGE_EXPIRED', message: 'The rematch has expired.' }),
+        expired ?? this.emptyTransition(challenge, 'challenge:expired'),
+      );
+    }
+    if (vote === 'ALL')
+      return this.completeAccept(await this.requireRecord(challenge.id), userId, commandId);
+    if (vote === 'WAITING' || vote === 'ALREADY_IN') {
+      const updated = await this.toView(await this.requireRecord(challenge.id));
+      return {
+        ...this.emptyTransition(updated, 'challenge:updated'),
+        duplicate: vote === 'ALREADY_IN',
+      };
+    }
+    throw new ConflictException({ code: vote, message: 'That rematch is no longer available.' });
   }
 
   /** After a successful claim (status ACCEPTING): create the match, or release the claim on failure. */
@@ -648,7 +705,13 @@ export class ChallengeService {
     if (duplicate && challenge.status === status) {
       return { ...this.emptyTransition(await this.toView(challenge), event), duplicate: true };
     }
-    if (challenge[role] !== userId) {
+    // In a 3–4 player rematch anyone invited may say no (it ends for all).
+    const group = seatsOf(challenge).length > 2;
+    const allowed =
+      group && role === 'opponentId'
+        ? seatsOf(challenge).includes(userId) && userId !== challenge.challengerId
+        : challenge[role] === userId;
+    if (!allowed) {
       throw new ForbiddenException({
         code: role === 'opponentId' ? 'CHALLENGE_NOT_OPPONENT' : 'CHALLENGE_NOT_CHALLENGER',
         message: 'You cannot change this challenge.',
@@ -661,10 +724,15 @@ export class ChallengeService {
         message: 'Challenge is no longer pending.',
       });
     // Someone who just said no is not auto-paired with the same player right away.
-    if (status === 'REJECTED')
+    if (status === 'REJECTED' && !group)
       await this.coolDownPair(challenge.challengerId, challenge.opponentId);
     await this.storeCommand(commandId, userId, challengeId);
-    return { ...transition, duplicate: false };
+    // Tell everyone who ended it.
+    return {
+      ...transition,
+      challenge: { ...transition.challenge, endedBy: userId },
+      duplicate: false,
+    };
   }
 
   /**
@@ -879,15 +947,26 @@ export class ChallengeService {
   }
 
   private async toView(challenge: ChallengeRecord): Promise<ChallengeView> {
+    const ids = [
+      ...new Set([challenge.challengerId, challenge.opponentId, ...seatsOf(challenge)]),
+    ].filter(Boolean);
     const users = await this.prisma.user.findMany({
-      where: { id: { in: [challenge.challengerId, challenge.opponentId] } },
+      where: { id: { in: ids } },
       select: { id: true, fullName: true },
     });
     const name = (id: string) => users.find((user) => user.id === id)?.fullName;
+    const group = seatsOf(challenge).length > 2;
     return {
       ...challenge,
       challengerName: name(challenge.challengerId),
       opponentName: name(challenge.opponentId),
+      ...(group
+        ? {
+            playerNames: Object.fromEntries(
+              seatsOf(challenge).map((id) => [id, name(id) ?? 'Player']),
+            ),
+          }
+        : {}),
     };
   }
 
@@ -1095,6 +1174,37 @@ for i = 4, #KEYS do redis.call('set', KEYS[i], ARGV[2], 'EX', ttl) end
 redis.call('set', KEYS[1], ARGV[1], 'EX', ttl)
 redis.call('zadd', KEYS[2], ARGV[3], ARGV[2])
 return 'OK'`;
+
+// A yes to a 3–4 player rematch. Every reservation must still point at the
+// rematch; the yes is added once; the last one moves it to ACCEPTING (so only
+// one caller creates the match).
+// KEYS: challenge res1..resN   ARGV: id userId nowMs recordTtl
+const VOTE_SCRIPT = `
+local raw = redis.call('get', KEYS[1])
+if not raw then return 'CHALLENGE_NOT_FOUND' end
+local record = cjson.decode(raw)
+if record.status ~= 'PENDING' then return 'CHALLENGE_NOT_PENDING' end
+if tonumber(record.expiresAtMs) <= tonumber(ARGV[3]) then return 'CHALLENGE_EXPIRED' end
+for i = 2, #KEYS do
+  if redis.call('get', KEYS[i]) ~= ARGV[1] then return 'CHALLENGE_NOT_PENDING' end
+end
+local member = false
+for _, id in ipairs(record.playerIds or {}) do if id == ARGV[2] then member = true end end
+if not member then return 'CHALLENGE_NOT_OPPONENT' end
+local accepted = record.acceptedIds or {}
+for _, id in ipairs(accepted) do if id == ARGV[2] then return 'ALREADY_IN' end end
+accepted[#accepted + 1] = ARGV[2]
+record.acceptedIds = accepted
+local ttl = redis.call('ttl', KEYS[1])
+if #accepted >= #KEYS - 1 then
+  record.status = 'ACCEPTING'
+  record.acceptingAtMs = tonumber(ARGV[3])
+  ttl = tonumber(ARGV[4])
+end
+if ttl == nil or ttl < 1 then ttl = tonumber(ARGV[4]) end
+redis.call('set', KEYS[1], cjson.encode(record), 'EX', ttl)
+if record.status == 'ACCEPTING' then return 'ALL' end
+return 'WAITING'`;
 
 // KEYS: challenge resInviter resJoiner
 // ARGV: id joinerId nowMs recordTtl
