@@ -133,15 +133,24 @@ describe('LudoMatchRuntime', () => {
     ).toThrow('MATCH_VERSION_CONFLICT');
   });
 
-  it('auto-advances on a non-six when all tokens remain in base', () => {
-    const runtime = new LudoMatchRuntime('m1', ['p1', 'p2'], new FixedDiceProvider([6, 1, 3]));
+  it('passes the turn after three non-six tries while all tokens remain in base', () => {
+    const runtime = new LudoMatchRuntime(
+      'm1',
+      ['p1', 'p2'],
+      new FixedDiceProvider([6, 1, 3, 2, 4]),
+    );
     finishStartingRoll(runtime);
-    const result = runtime.execute({
-      type: 'ROLL_DICE',
-      commandId: 'roll-1',
-      playerId: 'p1',
-      expectedVersion: runtime.getState().game.version,
-    });
+    const roll = (n: number) =>
+      runtime.execute({
+        type: 'ROLL_DICE',
+        commandId: `roll-${n}`,
+        playerId: 'p1',
+        expectedVersion: runtime.getState().game.version,
+      });
+    roll(1);
+    roll(2);
+    expect(runtime.getState().game.currentPlayerId).toBe('p1'); // still trying
+    const result = roll(3);
     expect(result.events.some((event) => event.type === LudoRuntimeEventType.NO_LEGAL_MOVE)).toBe(
       true,
     );

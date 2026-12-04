@@ -12,6 +12,7 @@ import {
   LudoMatchOptions,
   LUDO_BASE_PROGRESS,
   tokensToWinOf,
+  yardTriesOf,
 } from '../domain';
 import { LudoEngine, skipsCapture } from '../engine';
 import {
@@ -275,6 +276,28 @@ export class LudoMatchRuntime {
     const legalTokenIds = this.engine.getLegalTokenIds(game, command.playerId, value);
     game.legalTokenIds = [...legalTokenIds];
 
+    // Everything still in the yard and no six: another try this turn, up to
+    // the match's yard tries (the dice stay fair; only the number of rolls).
+    if (legalTokenIds.length === 0 && value !== 6 && this.allInYard(command.playerId)) {
+      const missed = (game.yardMisses ?? 0) + 1;
+      const tries = yardTriesOf(game);
+      if (missed < tries) {
+        game.yardMisses = missed;
+        game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
+        game.diceValue = null;
+        events.push(
+          this.event(LudoRuntimeEventType.EXTRA_ROLL_GRANTED, {
+            playerId: command.playerId,
+            reason: 'YARD_TRY',
+            tryNumber: missed + 1,
+            tries,
+          }),
+        );
+        return events;
+      }
+    }
+    if (legalTokenIds.length > 0) game.yardMisses = 0;
+
     if (legalTokenIds.length === 0) {
       events.push(
         this.event(LudoRuntimeEventType.NO_LEGAL_MOVE, {
@@ -482,8 +505,20 @@ export class LudoMatchRuntime {
     return this.state.game.players.map((player) => player.userId).filter((id) => !excluded.has(id));
   }
 
+  /** No token of [playerId] is on the board: all in the yard (or finished). */
+  private allInYard(playerId: string): boolean {
+    const player = this.state.game.players.find((p) => p.userId === playerId);
+    if (!player) return false;
+    const tokens = player.tokens;
+    return (
+      tokens.some((t) => t.state === LudoTokenState.BASE) &&
+      tokens.every((t) => t.state === LudoTokenState.BASE || t.state === LudoTokenState.FINISHED)
+    );
+  }
+
   private advanceTurn(events: LudoRuntimeEvent[]): void {
     const game = this.state.game;
+    if (game.yardMisses) game.yardMisses = 0;
     const active = this.activePlayerIds();
     if (active.length === 0) {
       this.tryFinishMatch(events);

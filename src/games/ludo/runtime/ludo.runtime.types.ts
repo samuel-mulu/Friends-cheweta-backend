@@ -61,6 +61,13 @@ export type LudoRuntimeEvent = {
   move?: LudoMoveResolution;
   /** LEGAL_MOVES_READY: where each legal token would land. */
   legalMoves?: LudoMovePreview[];
+  /**
+   * EXTRA_ROLL_GRANTED for a try in the yard (no six yet, nothing on the
+   * board): 'YARD_TRY', with this roll's number and the tries per turn.
+   */
+  reason?: 'YARD_TRY';
+  tryNumber?: number;
+  tries?: number;
 };
 
 export type LudoRuntimeCommandBase = {

@@ -10,6 +10,14 @@ import {
   LudoTurnPhase,
 } from './ludo.types';
 
+/** Rolls a player gets per turn while all their tokens are in the yard. */
+export const LUDO_YARD_TRIES = 3;
+
+/** Rolls per turn in the yard; old states without the field had one. */
+export function yardTriesOf(state: Pick<LudoGameState, 'yardTries'>): number {
+  return state.yardTries ?? 1;
+}
+
 /** Tokens needed to finish; old states without the field need all four. */
 export function tokensToWinOf(state: Pick<LudoGameState, 'tokensToWin'>): number {
   return state.tokensToWin ?? LUDO_CLASSIC_V1.tokensPerPlayer;
@@ -97,5 +105,7 @@ export function createInitialLudoState(
     legalTokenIds: [],
     winnerOrder: [],
     tokensToWin,
+    yardTries: LUDO_YARD_TRIES,
+    yardMisses: 0,
   };
 }

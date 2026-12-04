@@ -64,4 +64,13 @@ export type LudoGameState = {
    * `tokensToWinOf`, which treats absent as all four.
    */
   tokensToWin?: number;
+  /**
+   * Rolls a player gets in one turn while every token is still in the yard
+   * (nothing on the board): the popular "three tries to roll a six". Set when
+   * the match is created; absent on older states = one roll (the old rule),
+   * so a match never changes rules while it is played.
+   */
+  yardTries?: number;
+  /** Rolls already missed this turn under [yardTries] (0 when none). */
+  yardMisses?: number;
 };
