@@ -13,6 +13,8 @@ import {
   LUDO_BASE_PROGRESS,
   tokensToWinOf,
   yardTriesOf,
+  isAllInYard,
+  LudoBonusReason,
 } from '../domain';
 import { LudoEngine, skipsCapture } from '../engine';
 import {
@@ -306,11 +308,15 @@ export class LudoMatchRuntime {
         }),
       );
 
-      if (value === 6 && this.rules.sixGrantsExtraRoll) {
+      const reasons = this.bonusReasons(value, false, false);
+      if (reasons.length > 0) {
         game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
         game.diceValue = null;
         events.push(
-          this.event(LudoRuntimeEventType.EXTRA_ROLL_GRANTED, { playerId: command.playerId }),
+          this.event(LudoRuntimeEventType.EXTRA_ROLL_GRANTED, {
+            playerId: command.playerId,
+            reasons,
+          }),
         );
       } else {
         this.advanceTurn(events);
@@ -407,19 +413,23 @@ export class LudoMatchRuntime {
 
     if (this.tryFinishMatch(events)) return events;
 
-    const rules = this.rules;
-    const earnedExtraRoll =
-      (diceValue === 6 && rules.sixGrantsExtraRoll) ||
-      (result.resolution.capturedTokenIds.length > 0 && rules.captureGrantsExtraRoll) ||
-      (result.resolution.tokenAfter.state === LudoTokenState.FINISHED &&
-        rules.finishGrantsExtraRoll);
+    // One extra roll at most, however many reasons apply.
+    const reasons = this.bonusReasons(
+      diceValue,
+      result.resolution.capturedTokenIds.length > 0,
+      result.resolution.tokenAfter.state === LudoTokenState.FINISHED,
+    );
+    const earnedExtraRoll = reasons.length > 0;
     const mayRollAgain =
       earnedExtraRoll && !nowFinished && !this.state.resignedPlayerIds.includes(command.playerId);
 
     if (mayRollAgain) {
       next.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
       events.push(
-        this.event(LudoRuntimeEventType.EXTRA_ROLL_GRANTED, { playerId: command.playerId }),
+        this.event(LudoRuntimeEventType.EXTRA_ROLL_GRANTED, {
+          playerId: command.playerId,
+          reasons,
+        }),
       );
       return events;
     }
@@ -505,15 +515,21 @@ export class LudoMatchRuntime {
     return this.state.game.players.map((player) => player.userId).filter((id) => !excluded.has(id));
   }
 
+  /** Why a roll or move earns another roll (empty: it does not). */
+  private bonusReasons(diceValue: number, captured: boolean, finished: boolean): LudoBonusReason[] {
+    const rules = this.rules;
+    const reasons: LudoBonusReason[] = [];
+    if (diceValue === 6 && rules.sixGrantsExtraRoll) reasons.push('SIX');
+    if (captured && rules.captureGrantsExtraRoll) reasons.push('CAPTURE');
+    if (finished && rules.finishGrantsExtraRoll) reasons.push('HOME');
+    return reasons;
+  }
+
   /** No token of [playerId] is on the board: all in the yard (or finished). */
   private allInYard(playerId: string): boolean {
     const player = this.state.game.players.find((p) => p.userId === playerId);
     if (!player) return false;
-    const tokens = player.tokens;
-    return (
-      tokens.some((t) => t.state === LudoTokenState.BASE) &&
-      tokens.every((t) => t.state === LudoTokenState.BASE || t.state === LudoTokenState.FINISHED)
-    );
+    return isAllInYard(player);
   }
 
   private advanceTurn(events: LudoRuntimeEvent[]): void {

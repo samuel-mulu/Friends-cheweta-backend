@@ -5,13 +5,16 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AppEnv } from '../config/env';
 import { COMMITTED_MATCH_STATUSES, RECOVERABLE_MATCH_STATUSES } from '../common/match-status';
 import { UserStatus } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { isAutoTable, isRoomSize, RETIRED_RULES } from '../gaming/player-counts';
-import { toColorWish } from '../games/ludo/domain/ludo.colors';
+import { playersChooseColors, toColorWish } from '../games/ludo/domain/ludo.colors';
 import { LobbyRooms } from './lobby-rooms';
+import { ludoRulesetFor, ludoYardTriesOf } from '../realtime/ludo/ludo-ruleset.config';
 import {
   CUSTOM_CODE_SUFFIX,
   CUSTOM_STAKE_MAX_MINOR,
@@ -44,6 +47,10 @@ end
 redis.call('set', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
 return 'OK'`;
 
+/** Handshake feature of apps that show Ludo's rules per match (see recordClient). */
+export const LUDO_RULESETS_FEATURE = 'ludo-rulesets';
+const CLIENT_FEATURES_TTL_SECONDS = 30 * 24 * 60 * 60;
+
 @Injectable()
 export class LobbyService {
   private readonly snapshotLimit = 150;
@@ -52,6 +59,7 @@ export class LobbyService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     @Optional() private readonly rooms?: LobbyRooms,
+    @Optional() private readonly config?: ConfigService<AppEnv, true>,
   ) {}
 
   async join(
@@ -205,6 +213,10 @@ export class LobbyService {
       players: await this.playerViews(liveIds, viewerUserId, contexts),
       recentMessages,
       serverTime: new Date().toISOString(),
+      // Ludo: rolls per turn while all tokens are in the yard, for matches starting now.
+      ...(game.code === 'LUDO'
+        ? { ludoYardTries: ludoYardTriesOf(ludoRulesetFor(this.config, new Date())) }
+        : {}),
     };
   }
 
@@ -417,7 +429,9 @@ export class LobbyService {
     const mode = await this.assertCanPlay([userId], context.gameModeId);
     const ludo = mode.game.code === 'LUDO';
     const tokensToWin = ludo ? (prefs.tokensToWin ?? DEFAULT_TOKENS_TO_WIN) : undefined;
-    const color = ludo ? toColorWish(prefs.color) : undefined;
+    // Three players: colours are always drawn by the server (no choosing the seat after the empty corner).
+    const color =
+      ludo && playersChooseColors(mode.playerCount) ? toColorWish(prefs.color) : undefined;
     // A 3–4 player room: a colour is one player's at a time (first come).
     if (color && isAutoTable(mode)) {
       await this.claimRoomColor(
@@ -572,11 +586,46 @@ export class LobbyService {
   }
 
   /**
+   * What the player's app understands, from its latest socket connection
+   * (handshake `features`). `ludo-rulesets`: shows Ludo's rules as the server
+   * plays them (yard tries per match). Kept 30 days, last connection wins.
+   */
+  async recordClient(userId: string, features: unknown): Promise<void> {
+    const list = Array.isArray(features) ? features.filter((f) => typeof f === 'string') : [];
+    await this.redis
+      .raw()
+      .set(this.clientKey(userId), list.includes(LUDO_RULESETS_FEATURE) ? '1' : '0', {
+        EX: CLIENT_FEATURES_TTL_SECONDS,
+      });
+  }
+
+  /**
+   * While new Ludo matches use a rule set other than LEGACY, a paid Ludo
+   * match needs every player on an app that shows those rules (older apps
+   * still say "three tries"). Other games and practice are never blocked.
+   */
+  private async assertLudoClients(userIds: string[], gameCode: string): Promise<void> {
+    if (gameCode !== 'LUDO' || ludoRulesetFor(this.config, new Date()) === 'LEGACY') return;
+    const flags = await this.redis.raw().mGet(userIds.map((id) => this.clientKey(id)));
+    if (flags.every((flag) => flag === '1')) return;
+    throw new ConflictException({
+      code: 'APP_UPDATE_REQUIRED',
+      message: 'Ludo rules changed (one roll per turn). Update the app to play Ludo for money.',
+    });
+  }
+
+  private clientKey(userId: string): string {
+    return this.redis.key('client', 'features', userId);
+  }
+
+  /**
    * Single eligibility rule for entering a paid pairing: active account, mode
-   * enabled, enough available balance, and no open/active match commitment.
+   * enabled, enough available balance, no open/active match commitment, and
+   * (Ludo under new rules) an app that shows them.
    */
   async assertCanPlay(userIds: string[], gameModeId: string) {
     const mode = await this.assertMode(gameModeId);
+    await this.assertLudoClients(userIds, mode.game.code);
     const users = await this.prisma.user.findMany({
       where: { id: { in: userIds } },
       select: { id: true, status: true, wallet: { select: { availableBalance: true } } },

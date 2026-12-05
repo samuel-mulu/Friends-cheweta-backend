@@ -34,6 +34,8 @@ async function createHarness() {
     persistExecution: jest.fn(async () => undefined),
     saveCheckpoint: jest.fn(async () => undefined),
     getCheckpoint: jest.fn(async () => null),
+    getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
+    hasCommand: jest.fn(async () => false),
   };
   const config = { get: (key: string) => (key.startsWith('REDIS_') ? 3600 : 3) };
   const store = new DamaRuntimeRepository(redis, config as any);

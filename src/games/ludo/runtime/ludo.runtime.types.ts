@@ -1,3 +1,4 @@
+import type { LudoBonusReason } from '../domain/ludo.ruleset';
 import { LudoGameState } from '../domain';
 import { LudoMoveResolution, LudoMovePreview } from '../engine';
 
@@ -68,6 +69,8 @@ export type LudoRuntimeEvent = {
   reason?: 'YARD_TRY';
   tryNumber?: number;
   tries?: number;
+  /** EXTRA_ROLL_GRANTED: why this roll was earned (six, capture, token home). */
+  reasons?: LudoBonusReason[];
 };
 
 export type LudoRuntimeCommandBase = {

@@ -98,6 +98,8 @@ describe('BotDriverService (full practice game, real Redis runtime)', () => {
         persistExecution: jest.fn(async () => undefined),
         saveCheckpoint: jest.fn(async () => undefined),
         getCheckpoint: jest.fn(async () => null),
+        getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
+        hasCommand: jest.fn(async () => false),
       };
       const config = { get: () => 3600 };
       const runtime = new LudoRuntimeService(

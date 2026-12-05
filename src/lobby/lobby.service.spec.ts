@@ -4,7 +4,7 @@ import { LobbyService } from './lobby.service';
 
 const MODE = 'mode-1';
 
-async function createHarness() {
+async function createHarness(gameCode?: string, config?: Record<string, unknown>) {
   const { redis, cleanup } = await createTestRedis();
   const committedUsers = new Set<string>();
   const balances = new Map<string, bigint>();
@@ -16,7 +16,7 @@ async function createHarness() {
         name: 'Ludo',
         stakeAmountMinor: 100n,
         enabled: true,
-        game: { enabled: true },
+        game: { enabled: true, code: gameCode },
       })),
     },
     user: {
@@ -38,7 +38,12 @@ async function createHarness() {
     },
   };
   return {
-    service: new LobbyService(prisma as any, redis),
+    service: new LobbyService(
+      prisma as any,
+      redis,
+      undefined,
+      config ? ({ get: (key: string) => config[key] } as any) : undefined,
+    ),
     redis,
     committedUsers,
     balances,
@@ -102,5 +107,45 @@ describe('LobbyService (real Redis)', () => {
     await h.service.join('A', MODE);
     expect((await h.service.ready('A')).player.state).toBe('READY');
     expect((await h.service.unready('A')).player.state).toBe('ONLINE');
+  });
+});
+
+describe('LobbyService: app compatibility for new Ludo rules (real Redis)', () => {
+  const TRADITIONAL = {
+    LUDO_RULESET: 'TRADITIONAL',
+    LUDO_RULESET_SINCE: new Date('2026-01-01T00:00:00Z'),
+  };
+
+  it('under TRADITIONAL, a paid Ludo match needs every player on an app that shows the rules', async () => {
+    const h = await createHarness('LUDO', TRADITIONAL);
+    try {
+      await h.service.recordClient('A', ['ludo-rulesets']);
+      await h.service.recordClient('B', []); // an older app: no features
+      await expect(h.service.assertCanPlay(['A', 'B'], MODE)).rejects.toMatchObject({
+        response: { code: 'APP_UPDATE_REQUIRED' },
+      });
+      await expect(h.service.assertCanPlay(['C'], MODE)).rejects.toMatchObject({
+        response: { code: 'APP_UPDATE_REQUIRED' }, // never connected with features
+      });
+      await h.service.recordClient('B', ['ludo-rulesets']);
+      await expect(h.service.assertCanPlay(['A', 'B'], MODE)).resolves.toBeDefined();
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it('LEGACY, and other games, never block older apps', async () => {
+    for (const [code, config] of [
+      ['LUDO', {}],
+      ['DAMA', TRADITIONAL],
+    ] as const) {
+      const h = await createHarness(code, config);
+      try {
+        await h.service.recordClient('A', []);
+        await expect(h.service.assertCanPlay(['A'], MODE)).resolves.toBeDefined();
+      } finally {
+        await h.cleanup();
+      }
+    }
   });
 });

@@ -20,6 +20,9 @@ type RedisClient = ReturnType<typeof createClient>;
 /** How often a waiting caller retries a held lock. */
 const LOCK_POLL_MS = 25;
 
+/** A held lock: pass it to writes that must only happen while it is still held. */
+export type RedisLock = { key: string; token: string };
+
 @Injectable()
 export class RedisService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(RedisService.name);
@@ -78,9 +81,14 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     await this.client.set(key, JSON.stringify(value), { EX: ttlSeconds });
   }
 
+  /**
+   * Run [action] while holding [key]. The action gets the lock's key and
+   * token so a write can be fenced: commit only while the lock is still ours
+   * (it may expire if the action is slower than [ttlMs]).
+   */
   async withLock<T>(
     key: string,
-    action: () => Promise<T>,
+    action: (lock: RedisLock) => Promise<T>,
     ttlMs = this.lockTtlMs,
     waitMs = 0,
   ): Promise<T> {
@@ -101,7 +109,7 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     }
 
     try {
-      return await action();
+      return await action({ key, token });
     } finally {
       await this.client
         .eval(

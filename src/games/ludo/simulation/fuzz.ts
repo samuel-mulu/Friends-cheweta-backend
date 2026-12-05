@@ -35,6 +35,8 @@ for (let index = 0; index < count; index += 1) {
     // Every rules version (including the no-capture and missed-capture types).
     rulesVersion: LUDO_RULES_VERSIONS[index % LUDO_RULES_VERSIONS.length],
     tokensToWin: 1 + (Math.floor(index / 6) % 4),
+    // Both turn rule sets: LEGACY and Rule Set D.
+    ruleset: Math.floor(index / 24) % 2 === 0 ? 'LEGACY' : 'TRADITIONAL',
   });
 
   if (result.winnerOrder.length !== playerCount) throw new Error('FUZZ_INCOMPLETE_RANKING');

@@ -95,6 +95,8 @@ export type LobbyGameSnapshot = {
   players: LobbyPlayerView[];
   recentMessages?: unknown[];
   serverTime: string;
+  /** Ludo only: rolls per turn while all tokens are in the yard (3 LEGACY, 1 TRADITIONAL) for new matches. */
+  ludoYardTries?: number;
 };
 
 export type LobbySnapshot = {

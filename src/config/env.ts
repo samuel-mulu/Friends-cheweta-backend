@@ -1,3 +1,4 @@
+import { LUDO_RULESETS } from '../games/ludo/domain/ludo.ruleset';
 import { z } from 'zod';
 
 /** `NAME=` (empty) in .env means the setting is not set. */
@@ -34,6 +35,19 @@ const envSchema = z.object({
   GAME_MAX_CONSECUTIVE_TIMEOUTS: z.coerce.number().int().min(1).max(10).default(3),
   GAME_DISCONNECT_GRACE_SECONDS: z.coerce.number().int().min(15).max(600).default(90),
   GAME_READY_NO_SHOW_SECONDS: z.coerce.number().int().min(30).max(1800).default(180),
+  /**
+   * Ludo rule set for NEW matches (stored per match; running matches keep theirs).
+   * LEGACY = three yard rolls per turn (today). TRADITIONAL = classic Ludo,
+   * one roll per turn. Keep LEGACY until the backend and the app are verified
+   * together.
+   */
+  LUDO_RULESET: z.enum(LUDO_RULESETS).default('LEGACY'),
+  /**
+   * Required with LUDO_RULESET=TRADITIONAL: only matches CREATED at or after
+   * this time (ISO 8601) get it, so a match's rules follow from when it was
+   * created, the same on every server and at any later time.
+   */
+  LUDO_RULESET_SINCE: z.preprocess(emptyAsUnset, z.coerce.date().optional()),
   /** Abandoned CREATED/WAITING matches older than matchmaking queue TTL are cancelled/refunded. */
   PREMATCH_ORPHAN_TIMEOUT_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
 
@@ -60,7 +74,17 @@ export function validateEnv(config: Record<string, unknown>): AppEnv {
   for (const [name, legacy] of Object.entries(LEGACY_ENV_ALIASES)) {
     if (merged[name] === undefined && merged[legacy] !== undefined) merged[name] = merged[legacy];
   }
-  const parsed = envSchema.safeParse(merged);
+  const parsed = envSchema
+    .superRefine((env, ctx) => {
+      if (env.LUDO_RULESET !== 'LEGACY' && !env.LUDO_RULESET_SINCE) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['LUDO_RULESET_SINCE'],
+          message: `is required when LUDO_RULESET=${env.LUDO_RULESET} (the time from which new matches use it)`,
+        });
+      }
+    })
+    .safeParse(merged);
   if (!parsed.success) {
     const message = parsed.error.issues
       .map((issue) => `${issue.path.join('.')}: ${issue.message}`)

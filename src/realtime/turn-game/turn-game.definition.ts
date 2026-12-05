@@ -37,6 +37,8 @@ export type TurnGameCreateOptions = {
   tokensToWin?: number;
   /** Ludo colours in seat order (from the participants); ignored elsewhere. */
   colors?: (string | null)[];
+  /** The rule set new matches are created with (Ludo: LEGACY or D); ignored elsewhere. */
+  ruleset?: string;
 };
 
 export interface TurnGameDefinition<

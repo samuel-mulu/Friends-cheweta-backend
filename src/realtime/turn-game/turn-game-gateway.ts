@@ -24,7 +24,18 @@ export abstract class TurnGameGateway<
     protected readonly timer: TurnGameTimer<S, C, E>,
     protected readonly publisher: RealtimePublisherService,
     protected readonly chat: ChatService,
-  ) {}
+  ) {
+    // Results whose save finished late were never published: publish them
+    // now, in order, so every client catches up (or sees the gap and resyncs).
+    this.runtime.onRecovered((_matchId, recovered) => {
+      for (const entry of recovered) {
+        this.publisher.publishTurnGame(
+          { duplicate: false, commandId: entry.commandId, events: entry.events },
+          this.runtime.definition,
+        );
+      }
+    });
+  }
 
   /** Called after a player joins (e.g. a practice bot may act first). */
   protected onJoined(_state: S): void {}

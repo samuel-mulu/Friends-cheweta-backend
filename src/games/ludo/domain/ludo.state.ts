@@ -1,5 +1,6 @@
 import { LUDO_BASE_PROGRESS } from './ludo.board';
 import { LUDO_COLORS, colorWishesFit, isLudoColor } from './ludo.colors';
+import { LudoRulesetId } from './ludo.ruleset';
 import { LUDO_CLASSIC_V1, LudoRulesVersion } from './ludo.rules';
 import {
   LudoColor,
@@ -10,12 +11,22 @@ import {
   LudoTurnPhase,
 } from './ludo.types';
 
-/** Rolls a player gets per turn while all their tokens are in the yard. */
+/** LEGACY rules: rolls per turn while all tokens are in the yard. */
 export const LUDO_YARD_TRIES = 3;
 
 /** Rolls per turn in the yard; old states without the field had one. */
 export function yardTriesOf(state: Pick<LudoGameState, 'yardTries'>): number {
   return state.yardTries ?? 1;
+}
+
+/** No unfinished token on the board, at least one still in the yard (finished ones don't count). */
+export function isAllInYard(player: Pick<LudoPlayerState, 'tokens'>): boolean {
+  return (
+    player.tokens.some((token) => token.state === LudoTokenState.BASE) &&
+    player.tokens.every(
+      (token) => token.state === LudoTokenState.BASE || token.state === LudoTokenState.FINISHED,
+    )
+  );
 }
 
 /** Tokens needed to finish; old states without the field need all four. */
@@ -40,6 +51,8 @@ export type LudoMatchOptions = {
    * classic seat order (older matches).
    */
   colors?: readonly (string | null | undefined)[];
+  /** The rule set the match is created with (default LEGACY). */
+  ruleset?: LudoRulesetId;
 };
 
 /** The classic colours by seat (matches from before colours were stored). */
@@ -71,6 +84,7 @@ export function createInitialLudoState(
     given.every(isLudoColor) &&
     colorWishesFit(given, userIds.length);
   const colors = agreed ? (given as LudoColor[]) : colorsForPlayerCount(userIds.length);
+  const traditional = options.ruleset === 'TRADITIONAL';
   const unordered: LudoPlayerState[] = userIds.map((userId, playerIndex) => {
     const color = colors[playerIndex];
     return {
@@ -105,7 +119,9 @@ export function createInitialLudoState(
     legalTokenIds: [],
     winnerOrder: [],
     tokensToWin,
-    yardTries: LUDO_YARD_TRIES,
+    // TRADITIONAL: one normal roll per turn, also while all tokens are in the yard.
+    yardTries: traditional ? 1 : LUDO_YARD_TRIES,
     yardMisses: 0,
+    ...(traditional ? { turnRules: { ruleset: 'TRADITIONAL' as const } } : {}),
   };
 }

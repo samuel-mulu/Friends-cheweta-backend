@@ -44,6 +44,8 @@ async function createHarness() {
     }),
     saveCheckpoint: jest.fn(async () => undefined),
     getCheckpoint: jest.fn(async () => null),
+    getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
+    hasCommand: jest.fn(async () => false),
   };
   const settlement = {
     settleMatchResult: jest.fn(async () => undefined),
@@ -98,7 +100,7 @@ describe('DamaRuntimeService (real Redis)', () => {
     });
   });
 
-  it('answers before the database write, keeps writes in order, and is idempotent', async () => {
+  it('answers after the database write, keeps writes in order, and is idempotent', async () => {
     const { light, dark } = await lightAndDark();
     h.slowPersistence(150);
     // c3-d4 (18 → 27) is legal for whoever drew Light.
@@ -110,11 +112,9 @@ describe('DamaRuntimeService (real Redis)', () => {
       expectedVersion: 0,
       path: [18, 27],
     };
-    const startedAt = Date.now();
     const first = await h.service.execute(lightMove);
-    expect(Date.now() - startedAt).toBeLessThan(150);
     expect(first).toMatchObject({ duplicate: false, version: 1 });
-    expect(h.persisted).toEqual([]);
+    expect(h.persisted).toEqual([1]); // durable before the answer
 
     const again = await h.service.execute(lightMove);
     expect(again).toMatchObject({ duplicate: true, events: [] });

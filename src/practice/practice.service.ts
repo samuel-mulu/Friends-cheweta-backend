@@ -3,8 +3,12 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AppEnv } from '../config/env';
+import { ludoRulesetFor } from '../realtime/ludo/ludo-ruleset.config';
 import { COMMITTED_MATCH_STATUSES } from '../common/match-status';
 import { normalizeEthiopianPhone } from '../common/utils/phone.util';
 import { Prisma } from '../generated/prisma/client';
@@ -48,6 +52,7 @@ export class PracticeService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly joins: MatchJoinTracker,
+    @Optional() private readonly config?: ConfigService<AppEnv, true>,
   ) {}
 
   async start(
@@ -166,6 +171,8 @@ export class PracticeService {
           rulesVersion,
           tokensToWin,
           colors,
+          // Practice plays the rules live matches get now, fixed for this match.
+          game === 'LUDO' ? ludoRulesetFor(this.config, new Date()) : null,
         );
         for (const botId of botIds) await this.joins.markJoined(match.id, botId); // bots are always "in the room"
         const result: PracticeStartResult = {
@@ -193,6 +200,7 @@ export class PracticeService {
     rulesVersion: string,
     tokensToWin: number,
     colors?: string[],
+    ruleset: string | null = null,
   ) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
@@ -203,6 +211,7 @@ export class PracticeService {
             status: MatchStatus.READY,
             rulesVersion,
             tokensToWin,
+            ruleset,
             stakeAmountMinor: 0n,
             platformFeeBps: 0,
             sessionCode: generateSessionCode(),

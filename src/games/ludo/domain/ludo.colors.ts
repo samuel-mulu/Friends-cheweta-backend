@@ -11,6 +11,12 @@ import { LudoColor } from './ludo.types';
  *
  * Fairness: in 1v1 the two players always sit in opposite corners (red with
  * yellow, green with blue), so neither starts right behind the other.
+ *
+ * Three players: always random, never chosen. One corner is empty, and the
+ * player sitting clockwise right after it has a real edge (nobody behind
+ * them on the track). Letting players pick would let them pick that seat, so
+ * the server draws every colour (and with it the empty corner) for every
+ * match, rematches included.
  */
 
 /** Clockwise around the board: the order turns go in. */
@@ -31,6 +37,11 @@ export const OPPOSITE_COLOR: Readonly<Record<LudoColor, LudoColor>> = {
 
 export type ColorWish = LudoColor | undefined;
 
+/** Can players choose their colour at this table size? Not with three (see above). */
+export function playersChooseColors(seats: number): boolean {
+  return seats !== 3;
+}
+
 export function isLudoColor(value: unknown): value is LudoColor {
   return typeof value === 'string' && (LUDO_COLORS as readonly string[]).includes(value);
 }
@@ -42,11 +53,13 @@ export function toColorWish(value: unknown): ColorWish {
 
 /**
  * Can these wishes share one match of [seats] players? No colour twice, and
- * in 1v1 two wishes must be opposite corners. Random (undefined) fits anything.
+ * in 1v1 two wishes must be opposite corners. Random (undefined) fits anything
+ * (at three players wishes are not used, so only the no-repeat check applies).
  */
 export function colorWishesFit(wishes: readonly ColorWish[], seats: number): boolean {
   const chosen = wishes.filter(isLudoColor);
   if (new Set(chosen).size !== chosen.length) return false;
+  if (!playersChooseColors(seats)) return true;
   if (seats === 2 && chosen.length === 2) return OPPOSITE_COLOR[chosen[0]] === chosen[1];
   return true;
 }
@@ -54,7 +67,8 @@ export function colorWishesFit(wishes: readonly ColorWish[], seats: number): boo
 /**
  * The final colours, in seat order. Wishes are kept in seat order (a later
  * one that no longer fits becomes random); everything else is drawn with a
- * secure random number. 1v1: always an opposite pair.
+ * secure random number. 1v1: always an opposite pair. Three players: wishes
+ * are ignored and every colour is drawn, so the empty corner is random too.
  */
 export function assignLudoColors(
   wishes: readonly ColorWish[],
@@ -62,7 +76,8 @@ export function assignLudoColors(
   pick: (max: number) => number = randomInt,
 ): LudoColor[] {
   if (seats < 2 || seats > 4) throw new RangeError('Ludo requires 2 to 4 players.');
-  const wish = (seat: number) => toColorWish(wishes[seat]);
+  const wish = (seat: number) =>
+    playersChooseColors(seats) ? toColorWish(wishes[seat]) : undefined;
 
   if (seats === 2) {
     const first = wish(0);
@@ -97,6 +112,10 @@ export function nextColor(color: LudoColor): LudoColor {
  * keeps 1v1 in opposite corners and never gives two players one colour.
  * [previous] is each player's last colour (null for matches from before
  * colours were stored: [classic] fills those in).
+ * Not used for three players: their rematch is drawn afresh at match
+ * creation (rotating all three together would keep the empty corner in the
+ * same place relative to the players, so the same player would sit right
+ * after it again).
  */
 export function rotateColors(
   previous: readonly (string | null | undefined)[],

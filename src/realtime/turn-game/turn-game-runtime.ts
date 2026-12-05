@@ -7,12 +7,15 @@ import {
 } from '@nestjs/common';
 import { GameEntryService } from '../../game-entry/game-entry.service';
 import { MatchStatus } from '../../generated/prisma/enums';
-import { MatchHistoryService } from '../../match-history/match-history.service';
+import {
+  MatchHistoryService,
+  StaleRuntimeStateError,
+} from '../../match-history/match-history.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RedisService } from '../../redis/redis.service';
+import { RedisLock, RedisService } from '../../redis/redis.service';
 import { SettlementService } from '../../settlement/settlement.service';
 import { PerKeyQueue } from '../match-persistence.queue';
-import { RuntimeStore } from '../runtime-store';
+import { PendingCommand, RuntimeCommitRefusedError, RuntimeStore } from '../runtime-store';
 import {
   TurnGameCommand,
   TurnGameDefinition,
@@ -36,6 +39,15 @@ export type TurnGameParticipantView = { userId: string; fullName: string; seat: 
 const SLOW_COMMAND_MS = 100;
 /** How long a player's command waits for the match lock before RESOURCE_BUSY. */
 const COMMAND_LOCK_WAIT_MS = 500;
+/** Matches whose Redis snapshot this process has checked against PostgreSQL (bounded). */
+const MAX_VERIFIED_MATCHES = 20_000;
+
+/**
+ * The result is committed in Redis but not yet in PostgreSQL (database
+ * error). Nothing was published; it is finished by the next command, a
+ * snapshot read or the retry job, and then shown. Clients resync.
+ */
+export const MATCH_SAVE_PENDING = 'MATCH_SAVE_PENDING';
 
 export type TurnGameExecuteOptions = {
   /** 0 = do not wait for a busy match (timers: they try again on the next tick). */
@@ -43,10 +55,13 @@ export type TurnGameExecuteOptions = {
 };
 
 /**
- * Authoritative runtime for a turn game. A command is validated and committed
- * to Redis under the match lock (that is the result); listeners and sockets
- * are told at once; PostgreSQL (history, status, settlement) follows in order
- * per match, off the hot path, with a retry set for failures.
+ * Authoritative runtime for a turn game. Under the match lock a command is
+ * validated, committed to Redis with one fenced, versioned write (only while
+ * the lock is still ours, only on top of the version it was computed from),
+ * and its history and checkpoint are saved to PostgreSQL. Only then is it
+ * acknowledged and published, so a result anyone has seen is durable and a
+ * Redis loss can always be recovered from PostgreSQL. Status and settlement
+ * follow in order per match, off the hot path, with a retry set.
  */
 export class TurnGameRuntime<
   S extends TurnGameState,
@@ -55,7 +70,12 @@ export class TurnGameRuntime<
 > implements OnApplicationShutdown {
   protected readonly logger: Logger;
   private readonly executedListeners = new Set<(state: S) => void>();
+  private readonly recoveredListeners = new Set<
+    (matchId: string, recovered: PendingCommand<E>[]) => void
+  >();
   private readonly persistence = new PerKeyQueue();
+  /** matchId -> snapshot version known to match PostgreSQL (skips the stale check). */
+  private readonly verifiedVersions = new Map<string, number>();
 
   constructor(
     readonly definition: TurnGameDefinition<S, C, E>,
@@ -71,6 +91,8 @@ export class TurnGameRuntime<
 
   async getSnapshot(matchId: string, userId: string): Promise<S> {
     if (!(await this.store.getSnapshot(matchId))) await this.assertParticipant(matchId, userId);
+    // Never show a result that is not durable yet: finish it first.
+    await this.finishPending(matchId);
     const state = await this.ensureSnapshot(matchId);
     this.assertPlayer(state, userId);
     await this.store.refreshSnapshotTtl(matchId);
@@ -89,6 +111,16 @@ export class TurnGameRuntime<
   onExecuted(listener: (state: S) => void): () => void {
     this.executedListeners.add(listener);
     return () => this.executedListeners.delete(listener);
+  }
+
+  /**
+   * Committed commands whose PostgreSQL save was finished later (after a
+   * database error or a crash): their events were never published. Called
+   * once per command, by whichever finisher cleared it, oldest first.
+   */
+  onRecovered(listener: (matchId: string, recovered: PendingCommand<E>[]) => void): () => void {
+    this.recoveredListeners.add(listener);
+    return () => this.recoveredListeners.delete(listener);
   }
 
   async getParticipantViews(matchId: string, state: S): Promise<TurnGameParticipantView[]> {
@@ -115,32 +147,67 @@ export class TurnGameRuntime<
 
     const execution = await this.redis.withLock(
       this.store.lockKey(matchId),
-      async (): Promise<TurnGameExecution<S, E>> => {
+      async (lock: RedisLock): Promise<TurnGameExecution<S, E>> => {
         lockWaitMs = Date.now() - startedAt;
         const fingerprint = JSON.stringify(command);
+        const duplicateOf = (current: S): TurnGameExecution<S, E> => ({
+          commandId: command.commandId,
+          version: current.game.version,
+          duplicate: true,
+          state: current,
+          events: [],
+        });
+        // Earlier results first: a command never builds on, or shows, a
+        // state that is not durable yet.
+        await this.finishPending(matchId);
+
         const previous = await this.store.getCommand(matchId, command.commandId);
         if (previous) {
           if (previous.fingerprint !== fingerprint) throw new Error('COMMAND_ID_REUSE');
-          const current = await this.ensureSnapshot(matchId);
-          return {
-            commandId: command.commandId,
-            version: current.game.version,
-            duplicate: true,
-            state: current,
-            events: [],
-          };
+          return duplicateOf(await this.ensureSnapshot(matchId));
         }
 
         const state = await this.ensureSnapshot(matchId);
         this.assertPlayer(state, command.playerId);
-        const result = this.definition.execute(state, runtimeCommand as unknown as C);
-        await this.store.saveSnapshotAndCommand({
-          matchId,
-          commandId: command.commandId,
-          fingerprint,
-          state: result.state,
-          resultingVersion: result.state.game.version,
-        });
+        let result: { state: S; events: E[] };
+        try {
+          result = this.definition.execute(state, runtimeCommand as unknown as C);
+        } catch (error) {
+          // A retry whose Redis record was lost (Redis restart) but whose
+          // result PostgreSQL has: the original result, never a second run.
+          if (
+            (error as Error).message === 'MATCH_VERSION_CONFLICT' &&
+            (await this.history.hasCommand(matchId, command.commandId))
+          ) {
+            return duplicateOf(state);
+          }
+          throw error;
+        }
+        try {
+          await this.store.commitCommand({
+            matchId,
+            commandId: command.commandId,
+            fingerprint,
+            state: result.state,
+            previousVersion: state.game.version,
+            resultingVersion: result.state.game.version,
+            events: result.events,
+            lock,
+          });
+        } catch (error) {
+          if (error instanceof RuntimeCommitRefusedError) {
+            // Lock expired and someone else moved on, or the state changed
+            // under us: nothing was written. The client resyncs and retries.
+            this.logger.warn(
+              `${this.definition.key}_commit_refused match=${matchId} command=${command.commandId} reason=${error.reason}`,
+            );
+            this.verifiedVersions.delete(matchId);
+            throw new Error('MATCH_VERSION_CONFLICT');
+          }
+          throw error;
+        }
+        await this.finishPending(matchId, result.state, command.commandId);
+        this.markVerified(matchId, result.state);
         return {
           commandId: command.commandId,
           version: result.state.game.version,
@@ -164,7 +231,7 @@ export class TurnGameRuntime<
         }
       }
       void this.persistence.enqueue(matchId, () =>
-        this.persistAfterCommit(matchId, command.commandId, execution),
+        this.syncAfterCommit(matchId, command.commandId, execution.state),
       );
     }
     const elapsed = Date.now() - startedAt;
@@ -189,6 +256,7 @@ export class TurnGameRuntime<
     const matchIds = await this.redis.raw().sMembers(this.store.postCommitRetryKey());
     for (const matchId of matchIds.slice(0, 25)) {
       try {
+        await this.finishPending(matchId);
         const state = await this.store.getSnapshot(matchId);
         if (state) {
           await this.history.saveCheckpoint(matchId, state);
@@ -203,24 +271,167 @@ export class TurnGameRuntime<
     }
   }
 
+  /**
+   * The rule set a match is played with: the one stored on the match row at
+   * creation, then copied into its first live state. Games without rule
+   * sets: none.
+   */
+  protected rulesetFor(_match: { ruleset?: string | null }): string | undefined {
+    return undefined;
+  }
+
   /** True while the match can still be cancelled and refunded (nobody has really played yet). */
   private stillCancellable(state: S): boolean {
     return this.definition.isPreGame?.(state) ?? state.game.version === 0;
   }
 
-  private async persistAfterCommit(
-    matchId: string,
-    commandId: string,
-    execution: TurnGameExecution<S, E>,
-  ): Promise<void> {
+  /**
+   * Save to PostgreSQL every committed command of [matchId] that is not there
+   * yet (history + checkpoint), oldest first, then clear them. Idempotent and
+   * safe to run concurrently. [latest] is the newest state when the caller
+   * has it (saves a Redis read); [ownCommandId] is the caller's own command
+   * (published by the caller, not as a recovery). Throws MATCH_SAVE_PENDING
+   * when PostgreSQL fails: the entries stay (and the match is in the retry
+   * set). A stale branch (see StaleRuntimeStateError) is discarded and the
+   * durable state put back: MATCH_VERSION_CONFLICT.
+   */
+  private async finishPending(matchId: string, latest?: S, ownCommandId?: string): Promise<void> {
+    const pending = await this.store.getPending<E>(matchId);
+    if (pending.length === 0) return;
+    let state: S | null = null;
     try {
-      await this.history.persistExecution({
-        matchId,
-        commandId,
-        state: execution.state,
-        events: execution.events,
+      state = latest ?? (await this.store.getSnapshot(matchId));
+      if (!state) return; // gone with Redis: never acknowledged, nothing to finish
+      for (const entry of pending) {
+        await this.history.persistExecution({
+          matchId,
+          commandId: entry.commandId,
+          state,
+          events: entry.events,
+          resultingVersion: entry.resultingVersion,
+        });
+      }
+      const removed = new Set(
+        await this.store.clearPending(
+          matchId,
+          pending.map((entry) => entry.commandId),
+        ),
+      );
+      const recovered = pending.filter(
+        (entry) => removed.has(entry.commandId) && entry.commandId !== ownCommandId,
+      );
+      if (recovered.length > 0) this.notifyRecovered(matchId, recovered, state);
+    } catch (error) {
+      if (error instanceof StaleRuntimeStateError && state) {
+        await this.discardStaleBranch(matchId, state, pending);
+        return;
+      }
+      this.logger.error(
+        `${this.definition.key}_persist_failed match=${matchId} pending=${pending.length} reason=${(error as Error).message}`,
+      );
+      throw new ServiceUnavailableException({
+        code: MATCH_SAVE_PENDING,
+        message: 'Saving the move is delayed. Reconnecting…',
       });
-      await this.syncMatchStatus(execution.state);
+    }
+  }
+
+  private notifyRecovered(matchId: string, recovered: PendingCommand<E>[], state: S): void {
+    this.logger.warn(
+      `${this.definition.key}_pending_recovered match=${matchId} commands=${recovered.length}`,
+    );
+    const listeners: Array<() => void> = [
+      ...[...this.recoveredListeners].map((listener) => () => listener(matchId, recovered)),
+      // Bots and tables react to the state they missed, as after any command.
+      ...[...this.executedListeners].map((listener) => () => listener(state)),
+    ];
+    for (const run of listeners) {
+      try {
+        run();
+      } catch (error) {
+        this.logger.warn(
+          `recovered_listener_failed match=${matchId} reason=${(error as Error).message}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * PostgreSQL refused [pending] as not continuing its history. A race with
+   * another finisher (the entries are gone, or the live state moved on) is
+   * not that: nothing to do. Otherwise Redis held a stale branch (restored
+   * from an older save, then played on): those commands were never
+   * acknowledged, so they are dropped and the durable state is put back.
+   */
+  private async discardStaleBranch(
+    matchId: string,
+    usedState: S,
+    pending: PendingCommand<E>[],
+  ): Promise<void> {
+    const still = new Set((await this.store.getPending<E>(matchId)).map((e) => e.commandId));
+    const current = await this.store.getSnapshot(matchId);
+    const raced =
+      !pending.some((entry) => still.has(entry.commandId)) ||
+      (current !== null && current.game.version !== usedState.game.version);
+    if (raced) return;
+    const durable = await this.history.getCheckpoint<S>(matchId);
+    this.logger.error(
+      `${this.definition.key}_stale_branch_discarded match=${matchId} redis_version=${usedState.game.version} durable_version=${durable?.game.version ?? 'none'} commands=${pending.length}`,
+    );
+    if (durable) await this.store.replaceSnapshotIfVersion(matchId, usedState.game.version, durable);
+    await this.store.discardPending(
+      matchId,
+      pending.map((entry) => entry.commandId),
+    );
+    this.verifiedVersions.delete(matchId);
+    throw new Error('MATCH_VERSION_CONFLICT');
+  }
+
+  private markVerified(matchId: string, state: S): void {
+    if (this.definition.isFinished(state)) {
+      this.verifiedVersions.delete(matchId);
+      return;
+    }
+    if (this.verifiedVersions.size >= MAX_VERIFIED_MATCHES && !this.verifiedVersions.has(matchId)) {
+      // Oldest first (insertion order); an evicted match is simply checked again.
+      const oldest = this.verifiedVersions.keys().next().value;
+      if (oldest !== undefined) this.verifiedVersions.delete(oldest);
+    }
+    this.verifiedVersions.set(matchId, state.game.version);
+  }
+
+  /**
+   * A Redis snapshot older than PostgreSQL's checkpoint (Redis restarted from
+   * an older save) must not be played on: put the durable state back. Checked
+   * once per version this process has not seen itself.
+   */
+  private async freshest(matchId: string, existing: S): Promise<S> {
+    if (this.verifiedVersions.get(matchId) === existing.game.version) return existing;
+    const durableVersion = await this.history.getCheckpointVersion(matchId);
+    if (durableVersion === null || durableVersion <= existing.game.version) {
+      this.markVerified(matchId, existing);
+      return existing;
+    }
+    const durable = await this.history.getCheckpoint<S>(matchId);
+    if (!durable) return existing;
+    this.logger.warn(
+      `${this.definition.key}_stale_snapshot_replaced match=${matchId} redis_version=${existing.game.version} durable_version=${durable.game.version}`,
+    );
+    await this.store.replaceSnapshotIfVersion(matchId, existing.game.version, durable);
+    const now = (await this.store.getSnapshot(matchId)) ?? durable;
+    this.markVerified(matchId, now);
+    return now;
+  }
+
+  /** Status and settlement after a durable command (in order per match; retried on failure). */
+  private async syncAfterCommit(matchId: string, commandId: string, state: S): Promise<void> {
+    try {
+      await this.syncMatchStatus(state);
+      // Every commit puts the match in the retry set (crash safety); once
+      // its history and status are both saved it can leave it.
+      if ((await this.store.getPending(matchId)).length === 0) {
+        await this.redis.raw().sRem(this.store.postCommitRetryKey(), matchId);
+      }
     } catch (error) {
       this.logger.error(
         `${this.definition.key}_post_commit_failed match=${matchId} command=${commandId} reason=${(error as Error).message}`,
@@ -233,8 +444,9 @@ export class TurnGameRuntime<
   }
 
   private async ensureSnapshot(matchId: string): Promise<S> {
-    const existing = await this.store.getSnapshot(matchId);
-    if (existing) {
+    const stored = await this.store.getSnapshot(matchId);
+    if (stored) {
+      const existing = await this.freshest(matchId, stored);
       // Only a match nobody has acted in yet can still be cancelled (refund).
       if (this.stillCancellable(existing)) await this.gameEntry.assertPlayable(matchId);
       return existing;
@@ -270,7 +482,9 @@ export class TurnGameRuntime<
           message: 'The live match state and its checkpoint are unavailable.',
         });
       }
-      return this.store.saveSnapshotIfAbsent(matchId, durable);
+      const restored = await this.store.saveSnapshotIfAbsent(matchId, durable);
+      if (restored.game.version === durable.game.version) this.markVerified(matchId, restored);
+      return restored;
     }
     if (!this.definition.isRulesVersion(match.rulesVersion)) {
       throw new ServiceUnavailableException({
@@ -279,6 +493,15 @@ export class TurnGameRuntime<
       });
     }
     await this.gameEntry.assertPlayable(matchId);
+
+    // Redis lost a match that was already started (e.g. during the starting
+    // rolls, still READY): continue from its checkpoint, never from scratch.
+    const saved = await this.history.getCheckpoint<S>(matchId);
+    if (saved) {
+      const restored = await this.store.saveSnapshotIfAbsent(matchId, saved);
+      if (restored.game.version === saved.game.version) this.markVerified(matchId, restored);
+      return restored;
+    }
 
     const ids = match.participants.map((participant) => participant.userId);
     const min = this.definition.minPlayers ?? 2;
@@ -292,6 +515,7 @@ export class TurnGameRuntime<
     const initial = this.definition.create(match.id, ids, match.rulesVersion, {
       tokensToWin: match.tokensToWin,
       colors: match.participants.map((participant) => participant.color),
+      ruleset: this.rulesetFor(match),
     });
     // Players joining at once all reach here; one snapshot wins, and only its
     // creator (who gets its own object back) writes the first checkpoint.

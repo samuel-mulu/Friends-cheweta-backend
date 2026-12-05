@@ -1,3 +1,4 @@
+import type { LudoTurnRules } from './ludo.ruleset';
 import type { LudoRulesVersion } from './ludo.rules';
 
 export enum LudoColor {
@@ -73,4 +74,9 @@ export type LudoGameState = {
   yardTries?: number;
   /** Rolls already missed this turn under [yardTries] (0 when none). */
   yardMisses?: number;
+  /**
+   * The rule set (see ludo.ruleset.ts), stored when the match was created.
+   * Absent: LEGACY.
+   */
+  turnRules?: LudoTurnRules;
 };

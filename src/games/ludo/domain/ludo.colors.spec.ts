@@ -24,12 +24,13 @@ describe('Ludo colours', () => {
     expect(assignLudoColors([undefined, YELLOW], 2)).toEqual([RED, YELLOW]);
   });
 
-  it('rooms keep every distinct wish and draw the rest from the free colours', () => {
+  it('4-player rooms keep every distinct wish and draw the rest from the free colours', () => {
     for (let i = 0; i < 100; i += 1) {
-      const colors = assignLudoColors([BLUE, undefined, RED], 3);
+      const colors = assignLudoColors([BLUE, undefined, RED, undefined], 4);
       expect(colors[0]).toBe(BLUE);
       expect(colors[2]).toBe(RED);
       expect([GREEN, YELLOW]).toContain(colors[1]);
+      expect(new Set(colors).size).toBe(4);
       const four = assignLudoColors([undefined, YELLOW, undefined, undefined], 4);
       expect(new Set(four).size).toBe(4);
       expect(four[1]).toBe(YELLOW);
@@ -37,9 +38,33 @@ describe('Ludo colours', () => {
   });
 
   it('a repeated wish never gives two players one colour', () => {
-    const colors = assignLudoColors([RED, RED, undefined], 3);
+    const colors = assignLudoColors([RED, RED, undefined, undefined], 4);
     expect(colors[0]).toBe(RED);
-    expect(new Set(colors).size).toBe(3);
+    expect(new Set(colors).size).toBe(4);
+  });
+
+  it('3 players: wishes are ignored; unique colours, and every empty corner and seating occurs', () => {
+    const empty = new Map<LudoColor, number>();
+    const layouts = new Set<string>();
+    const N = 6000;
+    for (let i = 0; i < N; i += 1) {
+      const colors = assignLudoColors([RED, GREEN, YELLOW], 3);
+      expect(new Set(colors).size).toBe(3);
+      const missing = [RED, GREEN, YELLOW, BLUE].find((c) => !colors.includes(c))!;
+      empty.set(missing, (empty.get(missing) ?? 0) + 1);
+      layouts.add(colors.join('-'));
+    }
+    expect(layouts.size).toBe(24); // 4 empty corners x 6 seatings
+    for (const c of [RED, GREEN, YELLOW, BLUE]) {
+      const share = (empty.get(c) ?? 0) / N;
+      expect(share).toBeGreaterThan(0.2);
+      expect(share).toBeLessThan(0.3);
+    }
+  });
+
+  it('3 players: any wishes "fit" (they are not used); repeats still do not', () => {
+    expect(colorWishesFit([RED, GREEN, YELLOW], 3)).toBe(true);
+    expect(colorWishesFit([RED, undefined, RED], 3)).toBe(false);
   });
 
   it('knows which wishes can share a match', () => {

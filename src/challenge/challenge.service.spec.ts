@@ -744,7 +744,7 @@ describe('ChallengeService: rematch of a 3–4 player room (real Redis Lua)', ()
     await h.cleanup();
   });
 
-  it('asks everyone; colours move one corner clockwise; the goal stays', async () => {
+  it('asks everyone; the goal stays; 3 players: no colours carried over (drawn afresh)', async () => {
     const { challenge } = await h.service.createRematch('B', 'room-1', cmd());
     expect(challenge).toMatchObject({
       kind: 'REMATCH',
@@ -752,8 +752,8 @@ describe('ChallengeService: rematch of a 3–4 player room (real Redis Lua)', ()
       playerIds: ['A', 'B', 'C'],
       acceptedIds: ['B'],
       tokensToWin: 2,
-      colorWishes: ['GREEN', 'YELLOW', 'BLUE'],
     });
+    expect(challenge.colorWishes).toBeUndefined();
     expect(challenge.playerNames).toEqual({ A: 'Player A', B: 'Player B', C: 'Player C' });
     for (const id of ['A', 'C']) expect((await h.service.activeForUser(id))?.id).toBe(challenge.id);
   });
@@ -778,9 +778,32 @@ describe('ChallengeService: rematch of a 3–4 player room (real Redis Lua)', ()
         source: 'REMATCH',
         rematchOfMatchId: 'room-1',
         tokensToWin: 2,
-        colorWishes: ['GREEN', 'YELLOW', 'BLUE'],
       }),
     );
+    // Three players: match creation draws every colour (and the empty corner).
+    expect(h.matchCreation.createSecuredMatch.mock.calls[0][0].colorWishes).toBeUndefined();
+  });
+
+  it('4 players: colours move one corner clockwise', async () => {
+    const four = await createHarness(4, ['A', 'B', 'C', 'D']);
+    try {
+      four.finishedMatches.set('room-4', {
+        status: 'FINISHED',
+        gameModeId: MODE,
+        finishedAt: new Date(Date.now() - 1_000),
+        tokensToWin: 1,
+        participants: [
+          { userId: 'A', seat: 0, color: 'RED' },
+          { userId: 'B', seat: 1, color: 'GREEN' },
+          { userId: 'C', seat: 2, color: 'YELLOW' },
+          { userId: 'D', seat: 3, color: 'BLUE' },
+        ],
+      });
+      const { challenge } = await four.service.createRematch('A', 'room-4', cmd());
+      expect(challenge.colorWishes).toEqual(['GREEN', 'YELLOW', 'BLUE', 'RED']);
+    } finally {
+      await four.cleanup();
+    }
   });
 
   it('two last yeses at the same moment create one match', async () => {

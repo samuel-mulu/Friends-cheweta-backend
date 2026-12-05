@@ -35,6 +35,29 @@ const CLOSED_STATUSES: MatchStatus[] = [
 const PRUNE_BATCH_MATCHES = 200;
 const PRUNE_MAX_BATCHES = 10;
 
+/**
+ * The live state being saved is not a continuation of what PostgreSQL holds
+ * (e.g. Redis came back from an older save and a command was played on it):
+ * PostgreSQL has a newer checkpoint, a different state at the same version,
+ * or other events at the same positions. Nothing was written.
+ */
+export class StaleRuntimeStateError extends Error {
+  constructor(readonly matchId: string) {
+    super('STALE_RUNTIME_STATE');
+  }
+}
+
+/** JSON with object keys sorted (jsonb does not keep key order). */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : item,
+  );
+}
+
 @Injectable()
 export class MatchHistoryService {
   constructor(private readonly prisma: PrismaService) {}
@@ -44,10 +67,16 @@ export class MatchHistoryService {
     commandId: string;
     state: VersionedState;
     events: RecordedEvent[];
+    /**
+     * The version the command produced (its events' sequence base). Defaults
+     * to the state's; differs when an older pending command is finished
+     * together with a newer snapshot.
+     */
+    resultingVersion?: number;
   }): Promise<void> {
     const stateJson = this.toJson(input.state);
     await this.prisma.$transaction(async (tx) => {
-      await this.writeCheckpoint(tx, input.matchId, input.state.game.version, stateJson);
+      await this.writeCheckpoint(tx, input.matchId, input.state.game.version, stateJson, true);
 
       if (input.events.length === 0) return;
       const existingForCommand = await tx.matchEvent.count({
@@ -59,8 +88,8 @@ export class MatchHistoryService {
       // reading MAX(sequence). This avoids a race when command N+1 reaches
       // PostgreSQL before command N has finished writing its history. One
       // runtime command emits far fewer than 1,000 domain events.
-      const sequenceBase = input.state.game.version * 1_000;
-      await tx.matchEvent.createMany({
+      const sequenceBase = (input.resultingVersion ?? input.state.game.version) * 1_000;
+      const created = await tx.matchEvent.createMany({
         skipDuplicates: true,
         data: input.events.map((event, index) => ({
           matchId: input.matchId,
@@ -71,6 +100,8 @@ export class MatchHistoryService {
           payload: this.toJson(event),
         })),
       });
+      // Another command's events already hold these positions: a stale branch.
+      if (created.count !== input.events.length) throw new StaleRuntimeStateError(input.matchId);
     });
   }
 
@@ -79,23 +110,58 @@ export class MatchHistoryService {
     await this.writeCheckpoint(this.prisma, matchId, state.game.version, this.toJson(state));
   }
 
-  /** Monotonic: never replaces a newer checkpoint, even under concurrent writers. */
+  /**
+   * Monotonic: never replaces a newer checkpoint, even under concurrent
+   * writers. [strict] (the live command path): the stored checkpoint must
+   * not be newer, and at the same version must be the same state; otherwise
+   * StaleRuntimeStateError. Only read when the update did not apply.
+   */
   private async writeCheckpoint(
     db: Prisma.TransactionClient | PrismaService,
     matchId: string,
     version: number,
     state: Prisma.InputJsonValue,
+    strict = false,
   ): Promise<void> {
     const updated = await db.matchCheckpoint.updateMany({
       where: { matchId, version: { lt: version } },
       data: { version, state },
     });
-    if (updated.count === 0) {
-      await db.matchCheckpoint.createMany({
-        data: [{ matchId, version, state }],
-        skipDuplicates: true,
-      });
+    if (updated.count > 0) return;
+    const created = await db.matchCheckpoint.createMany({
+      data: [{ matchId, version, state }],
+      skipDuplicates: true,
+    });
+    if (created.count > 0 || !strict) return;
+    const stored = await db.matchCheckpoint.findUnique({
+      where: { matchId },
+      select: { version: true, state: true },
+    });
+    if (
+      stored &&
+      (stored.version > version ||
+        (stored.version === version && canonicalJson(stored.state) !== canonicalJson(state)))
+    ) {
+      throw new StaleRuntimeStateError(matchId);
     }
+  }
+
+  /** The durable checkpoint's version only (cheap; null when none). */
+  async getCheckpointVersion(matchId: string): Promise<number | null> {
+    const row = await this.prisma.matchCheckpoint.findUnique({
+      where: { matchId },
+      select: { version: true },
+    });
+    return row?.version ?? null;
+  }
+
+  /** Whether PostgreSQL already has the history of [commandId] (it was committed and saved). */
+  async hasCommand(matchId: string, commandId: string): Promise<boolean> {
+    const row = await this.prisma.matchEvent.findFirst({
+      where: { matchId, commandId },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   async getCheckpoint<TState = LudoMatchRuntimeState>(matchId: string): Promise<TState | null> {

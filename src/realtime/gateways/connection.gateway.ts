@@ -56,6 +56,7 @@ export class ConnectionGateway implements OnGatewayInit, OnGatewayConnection, On
       await socket.join(this.publisher.userRoom(user.id));
       if (user.role === 'PLAYER' && !user.isBot) await socket.join(PLAYER_COMMUNICATIONS_ROOM);
       await this.presence.connected(user.id, socket.id);
+      await this.lobby.recordClient(user.id, socket.handshake.auth?.features);
       await this.disconnects.onConnected(user.id);
       socket.data.presenceTimer = setInterval(() => {
         void this.presence.heartbeat(user.id, socket.id);

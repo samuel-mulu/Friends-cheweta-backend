@@ -268,20 +268,35 @@ describe('LobbyService game lobby (every stake of a game)', () => {
 
   describe('Ludo colours', () => {
     beforeEach(() => {
-      // A 3-player room stake.
-      h.modes.push({
-        id: 'ludo-room',
-        gameId: GAME.id,
-        stakeAmountMinor: 1000n,
-        enabled: true,
-        code: 'L10_3P',
-        name: 'Ludo 10 (3 players)',
-        custom: false,
-        playerCount: 3,
-        platformFeeBps: 0,
-        turnDurationSeconds: 30,
-        rulesVersion: 'V3',
-      });
+      // A 4-player room stake (players choose colours) and a 3-player one (they don't).
+      h.modes.push(
+        {
+          id: 'ludo-room',
+          gameId: GAME.id,
+          stakeAmountMinor: 1000n,
+          enabled: true,
+          code: 'L10_4P',
+          name: 'Ludo 10 (4 players)',
+          custom: false,
+          playerCount: 4,
+          platformFeeBps: 0,
+          turnDurationSeconds: 30,
+          rulesVersion: 'V3',
+        },
+        {
+          id: 'ludo-room-3',
+          gameId: GAME.id,
+          stakeAmountMinor: 1000n,
+          enabled: true,
+          code: 'L10_3P',
+          name: 'Ludo 10 (3 players)',
+          custom: false,
+          playerCount: 3,
+          platformFeeBps: 0,
+          turnDurationSeconds: 30,
+          rulesVersion: 'V3',
+        },
+      );
     });
 
     it('a ready player shows the colour they chose; no choice means random', async () => {
@@ -314,6 +329,14 @@ describe('LobbyService game lobby (every stake of a game)', () => {
       await h.lobby.ready('A', { color: 'RED', tokensToWin: 4 });
       await h.lobby.joinGame('B', 'LUDO', 'ludo-room');
       expect((await h.lobby.ready('B', { color: 'RED', tokensToWin: 2 })).player.color).toBe('RED');
+    });
+
+    it('a 3-player room ignores colour choices: nothing is claimed, the server draws them', async () => {
+      await h.lobby.joinGame('A', 'LUDO', 'ludo-room-3');
+      expect((await h.lobby.ready('A', { color: 'RED' })).player.color).toBeUndefined();
+      await h.lobby.joinGame('B', 'LUDO', 'ludo-room-3');
+      // No COLOR_TAKEN: neither choice was kept.
+      expect((await h.lobby.ready('B', { color: 'RED' })).player.color).toBeUndefined();
     });
   });
 });

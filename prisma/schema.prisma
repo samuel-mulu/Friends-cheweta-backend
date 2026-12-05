@@ -345,6 +345,8 @@ model Match {
   rulesVersion     String
   /// "First to N home": tokens each player must bring home to finish (1-4).
   tokensToWin      Int         @default(4)
+  /// Rule set fixed at creation (Ludo: LEGACY / TRADITIONAL); null = the original rules.
+  ruleset          String?
   /// Finished without a winner (Dama draw rule); stakes are returned.
   isDraw           Boolean     @default(false)
   stakeAmountMinor BigInt

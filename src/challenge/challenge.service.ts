@@ -25,7 +25,12 @@ import {
   seatsOf,
 } from './challenge.types';
 import { isAutoTable, isKartaTable, playersPerMatch } from '../gaming/player-counts';
-import { colorWishesFit, rotateColors, toColorWish } from '../games/ludo/domain/ludo.colors';
+import {
+  colorWishesFit,
+  playersChooseColors,
+  rotateColors,
+  toColorWish,
+} from '../games/ludo/domain/ludo.colors';
 import { colorsForPlayerCount } from '../games/ludo/domain/ludo.state';
 
 type MatchSummary = { id: string; participants?: Array<{ userId: string; seat: number }> } & Record<
@@ -87,6 +92,7 @@ function sameAutoTerms(a: LobbyUserContext, b: LobbyUserContext): boolean {
  * the lobby and pairing keep that from happening).
  */
 function colorWishesOf(wishes: (string | undefined)[], seats: number): { colorWishes?: string[] } {
+  if (!playersChooseColors(seats)) return {}; // three players: always drawn at match creation
   const colors = wishes.map(toColorWish);
   if (!colors.some(Boolean) || !colorWishesFit(colors, seats)) return {};
   return { colorWishes: colors.map((color) => color ?? '') };
@@ -421,7 +427,8 @@ export class ChallengeService {
     }
 
     // Ludo: everyone one corner clockwise, keyed by player (1v1 seats the
-    // offerer first, so the order may differ from the last match).
+    // offerer first, so the order may differ from the last match). Three
+    // players: no wishes, the new match draws every colour afresh.
     const rotated = rotateColors(
       seated.map((participant) => participant.color),
       colorsForPlayerCount(seated.length),
@@ -434,7 +441,7 @@ export class ChallengeService {
       tokensToWin: match.tokensToWin,
       ...(group ? { playerIds, acceptedIds: [userId] } : {}),
     });
-    if (mode.game.code === 'LUDO') {
+    if (mode.game.code === 'LUDO' && playersChooseColors(seated.length)) {
       record.colorWishes = seatsOf(record).map((id) => nextColorOf.get(id) ?? '');
     }
     await this.reserveDirect(record, seatsOf(record));

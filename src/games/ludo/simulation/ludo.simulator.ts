@@ -1,3 +1,4 @@
+import type { LudoRulesetId } from '../domain/ludo.ruleset';
 import { DiceProvider, FixedDiceProvider, SeededDiceProvider } from '../dice';
 import {
   LudoGameState,
@@ -20,6 +21,8 @@ export type LudoSimulationResult = {
   matchId: string;
   rulesVersion: LudoRulesVersion;
   tokensToWin: number;
+  /** The turn rule set the match was simulated with (default LEGACY). */
+  ruleset?: LudoRulesetId;
   playerIds: string[];
   winnerOrder: string[];
   finalState: LudoGameState;
@@ -61,6 +64,7 @@ export function simulateLudoMatch(options: {
   maxCommands?: number;
   rulesVersion?: LudoRulesVersion;
   tokensToWin?: number;
+  ruleset?: LudoRulesetId;
 }): LudoSimulationResult {
   const rulesVersion = options.rulesVersion ?? 'LUDO_CLASSIC_V1';
   const tokensToWin = options.tokensToWin ?? 4;
@@ -75,6 +79,7 @@ export function simulateLudoMatch(options: {
     rulesVersion,
     {
       tokensToWin,
+      ruleset: options.ruleset,
     },
   );
   const engine = new LudoEngine();
@@ -150,6 +155,7 @@ export function simulateLudoMatch(options: {
     matchId: options.matchId,
     rulesVersion,
     tokensToWin,
+    ...(options.ruleset ? { ruleset: options.ruleset } : {}),
     playerIds: [...options.playerIds],
     winnerOrder: [...final.winnerOrder],
     finalState: final,
@@ -167,7 +173,7 @@ export function replayLudoSimulation(result: LudoSimulationResult): void {
     new FixedDiceProvider(result.diceRolls),
     undefined,
     result.rulesVersion,
-    { tokensToWin: result.tokensToWin },
+    { tokensToWin: result.tokensToWin, ruleset: result.ruleset },
   );
 
   for (const action of result.transcript) {

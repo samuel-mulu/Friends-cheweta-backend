@@ -17,6 +17,7 @@ import { RuntimeStore } from '../runtime-store';
 import { TurnGameExecution, TurnGameRuntime } from '../turn-game/turn-game-runtime';
 import { TurnGameTimer } from '../turn-game/turn-game-timer';
 import { LUDO_GAME } from './ludo.definition';
+import { isLudoRuleset } from '../../games/ludo/domain/ludo.ruleset';
 
 export type LudoExecution = TurnGameExecution<LudoMatchRuntimeState, LudoRuntimeEvent>;
 
@@ -49,6 +50,14 @@ export class LudoRuntimeService extends TurnGameRuntime<
     history: MatchHistoryService,
   ) {
     super(LUDO_GAME, prisma, redis, store, gameEntry, settlement, history);
+  }
+
+  /**
+   * The rule set stored on the match when it was created (see
+   * ludo-ruleset.config.ts); LEGACY for older matches (no stored value).
+   */
+  protected override rulesetFor(match: { ruleset?: string | null }): string {
+    return isLudoRuleset(match.ruleset) ? match.ruleset : 'LEGACY';
   }
 }
 
