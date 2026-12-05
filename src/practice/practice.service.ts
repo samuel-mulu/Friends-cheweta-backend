@@ -11,15 +11,16 @@ import { AppEnv } from '../config/env';
 import { ludoRulesetFor } from '../realtime/ludo/ludo-ruleset.config';
 import { COMMITTED_MATCH_STATUSES } from '../common/match-status';
 import { normalizeEthiopianPhone } from '../common/utils/phone.util';
-import { Prisma } from '../generated/prisma/client';
-import { MatchEntryStatus, MatchStatus, UserStatus } from '../generated/prisma/enums';
-import { generateSessionCode } from '../match-creation/match-creation.service';
+import { UserStatus } from '../generated/prisma/enums';
 import { assignLudoColors, toColorWish } from '../games/ludo/domain/ludo.colors';
 import { PrismaService } from '../prisma/prisma.service';
 import { MatchJoinTracker } from '../realtime/match-join-tracker';
 import { RedisService } from '../redis/redis.service';
+import { KartaTableService } from '../realtime/karta/karta-table.service';
+import { createPracticeMatch } from './practice-match';
 import {
   PRACTICE_BOTS,
+  PRACTICE_MULTI_GAMES,
   PRACTICE_RULES_VERSION,
   PRACTICE_SOURCE,
   PracticeGame,
@@ -29,8 +30,11 @@ import {
 } from './practice.constants';
 
 export type PracticeStartResult = {
-  matchId: string;
-  /** Which game screen to open (LUDO | DAMA). */
+  /** Null for a Karta practice table (its rounds are matches of their own). */
+  matchId: string | null;
+  /** Karta 3–4 players: the practice table to open. */
+  tableId?: string;
+  /** Which game screen to open (LUDO | DAMA | KARTA). */
   gameCode: string;
   sessionCode: string | null;
   level: PracticeLevel | null;
@@ -53,6 +57,7 @@ export class PracticeService {
     private readonly redis: RedisService,
     private readonly joins: MatchJoinTracker,
     @Optional() private readonly config?: ConfigService<AppEnv, true>,
+    @Optional() private readonly tables?: KartaTableService,
   ) {}
 
   async start(
@@ -68,10 +73,10 @@ export class PracticeService {
     /** Ludo only: the colour I want; absent = random. Bots take the rest. */
     color?: string,
   ): Promise<PracticeStartResult> {
-    if (players !== 2 && game !== 'LUDO') {
+    if (players !== 2 && !PRACTICE_MULTI_GAMES.includes(game)) {
       throw new ConflictException({
         code: 'PRACTICE_PLAYERS_NOT_SUPPORTED',
-        message: 'Only Ludo can be practised with more players.',
+        message: 'Only Ludo and Karta can be practised with more players.',
       });
     }
     const commandKey = this.redis.key('practice', 'cmd', userId, commandId);
@@ -106,6 +111,23 @@ export class PracticeService {
             },
           },
         });
+        // Already at a Karta table: back to a practice one, else finish the real one first.
+        const table = await this.tables?.mine(userId);
+        if (table) {
+          if (table.practice)
+            return {
+              matchId: null,
+              tableId: table.id,
+              gameCode: 'KARTA',
+              sessionCode: null,
+              level: null,
+              resumed: true,
+            };
+          throw new ConflictException({
+            code: 'TABLE_ALREADY_SEATED',
+            message: 'Leave your Karta table first.',
+          });
+        }
         if (committed) {
           // Already in a practice game: go back to it instead of failing.
           if (committed.match.source === PRACTICE_SOURCE) {
@@ -157,6 +179,26 @@ export class PracticeService {
           });
         }
 
+        if (game === 'KARTA' && players > 2) {
+          if (!this.tables || botIds.length !== botLevels.length)
+            throw new ServiceUnavailableException({
+              code: 'PRACTICE_UNAVAILABLE',
+              message: 'Practice is not set up yet (run the seed).',
+            });
+          const table = await this.tables.createPractice(userId, botIds);
+          const started: PracticeStartResult = {
+            matchId: null,
+            tableId: table.id,
+            gameCode: game,
+            sessionCode: null,
+            level,
+            resumed: false,
+          };
+          await this.redis.setJson(commandKey, started, COMMAND_TTL_SECONDS);
+          this.logger.log(`practice_started user=${userId} game=KARTA table=${table.id}`);
+          return started;
+        }
+
         // The chosen type when it belongs to this game (practice is free, so
         // it needs no stake of that type); else Ludo's current rules, or the mode's.
         const rulesVersion =
@@ -193,7 +235,7 @@ export class PracticeService {
     );
   }
 
-  private async createMatch(
+  private createMatch(
     userId: string,
     botIds: string[],
     mode: { id: string; gameId: string },
@@ -202,50 +244,13 @@ export class PracticeService {
     colors?: string[],
     ruleset: string | null = null,
   ) {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        return await this.prisma.match.create({
-          data: {
-            gameId: mode.gameId,
-            gameModeId: mode.id,
-            status: MatchStatus.READY,
-            rulesVersion,
-            tokensToWin,
-            ruleset,
-            stakeAmountMinor: 0n,
-            platformFeeBps: 0,
-            sessionCode: generateSessionCode(),
-            source: PRACTICE_SOURCE,
-            entrySecuredAt: new Date(),
-            participants: {
-              create: [userId, ...botIds].map((id, seat) => ({
-                userId: id,
-                seat,
-                color: colors?.[seat],
-              })),
-            },
-            // Zero-amount entries keep settlement's invariants identical to paid games.
-            entries: {
-              create: [userId, ...botIds].map((id) => ({
-                userId: id,
-                amountMinor: 0n,
-                status: MatchEntryStatus.LOCKED,
-              })),
-            },
-          },
-          select: { id: true, sessionCode: true },
-        });
-      } catch (error) {
-        const sessionCodeTaken =
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2002' &&
-          JSON.stringify(error.meta?.target ?? '').includes('sessionCode');
-        if (!sessionCodeTaken || attempt === 2) throw error;
-      }
-    }
-    throw new ConflictException({
-      code: 'PRACTICE_START_FAILED',
-      message: 'Could not start practice. Try again.',
+    return createPracticeMatch(this.prisma, {
+      playerIds: [userId, ...botIds],
+      mode,
+      rulesVersion,
+      tokensToWin,
+      colors,
+      ruleset,
     });
   }
 }

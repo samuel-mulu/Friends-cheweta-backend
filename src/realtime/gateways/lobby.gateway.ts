@@ -107,7 +107,10 @@ export class LobbyGateway {
       const tableStakes = result.snapshot.stakes
         .filter((stake) => isKartaTable(stake.rulesVersion))
         .map((stake) => stake.id);
-      const tables = tableStakes.length ? await this.tables.openTables(tableStakes) : [];
+      const byStake = tableStakes.length ? await this.tables.openTables(tableStakes) : [];
+      // Player-made rooms: every live room of the game, whatever stake I picked.
+      const rooms = dto.gameCode === 'KARTA' ? await this.tables.liveRooms(result.gameId) : [];
+      const tables = [...rooms, ...byStake.filter((t) => !rooms.some((r) => r.id === t.id))];
       return {
         ok: true,
         commandId: dto.commandId,

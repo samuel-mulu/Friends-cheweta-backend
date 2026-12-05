@@ -6,8 +6,10 @@ import { LobbyModule } from '../lobby/lobby.module';
 import { MatchCreationModule } from '../match-creation/match-creation.module';
 import { MatchHistoryModule } from '../match-history/match-history.module';
 import { SettlementModule } from '../settlement/settlement.module';
+import { WalletModule } from '../wallet/wallet.module';
 import { BotDriverService } from '../practice/bot-driver.service';
 import { DamaBotDriverService } from '../practice/dama-bot-driver.service';
+import { KartaBotDriverService } from '../practice/karta-bot-driver.service';
 import { PracticeService } from '../practice/practice.service';
 import { DamaRuntimeRepository } from './dama/dama-runtime.repository';
 import { DamaRuntimeService } from './dama/dama-runtime.service';
@@ -25,6 +27,7 @@ import {
 } from './karta/karta.game';
 import { KartaGateway } from './karta/karta.gateway';
 import { KartaTableService } from './karta/karta-table.service';
+import { KartaSideStakeService } from './karta/karta-side-stake.service';
 import {
   LudoRuntimeRepository,
   LudoRuntimeService,
@@ -54,6 +57,7 @@ import { VoiceService } from './voice/voice.service';
     SettlementModule,
     MatchHistoryModule,
     MatchCreationModule,
+    WalletModule,
   ],
   providers: [
     ConnectionGateway,
@@ -85,6 +89,8 @@ import { VoiceService } from './voice/voice.service';
     KartaTurnTimerService,
     KartaGateway,
     KartaTableService,
+    KartaSideStakeService,
+    KartaBotDriverService,
     // Connection quality (signal bars in every match)
     MatchNetService,
     MatchNetGateway,

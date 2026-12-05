@@ -99,6 +99,21 @@ export class RealtimePublisherService {
     this.publishRoom(this.lobbyRooms(gameModeId), eventName, { gameModeId, ...data });
   }
 
+  /**
+   * A change everyone looking at the game should see (e.g. a Karta room any
+   * stake can join): its stake's rooms and the game's room, once per socket.
+   */
+  publishLobbyGame(
+    gameId: string,
+    gameModeId: string,
+    eventName: string,
+    data: Record<string, unknown>,
+  ): void {
+    const rooms = new Set([...this.lobbyRooms(gameModeId), `lobby-game:${gameId}`]);
+    // gameId lets apps keep events of rooms whose (hidden) mode they do not list.
+    this.publishRoom([...rooms], eventName, { gameId, gameModeId, ...data });
+  }
+
   publishRoom(room: string | string[], eventName: string, data: unknown, matchId?: string): void {
     if (!this.server) return;
     this.server.to(room).emit(eventName, {

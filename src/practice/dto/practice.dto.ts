@@ -35,7 +35,7 @@ export class PracticeStartDto {
   @Matches(/^[A-Z0-9_]{2,40}$/)
   rulesVersion?: string;
 
-  /** Ludo only: players at the table, me included (2–4). Default 2. */
+  /** Ludo and Karta: players at the table, me included (2–4). Default 2. */
   @IsOptional()
   @IsInt()
   @Min(2)

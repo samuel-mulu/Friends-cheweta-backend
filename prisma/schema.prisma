@@ -31,6 +31,18 @@ enum WalletTransactionType {
   GAME_FEE
   REFUND
   ADMIN_ADJUSTMENT
+  /// Karta room side stakes (between players, outside a match's pot).
+  SIDE_STAKE_LOCK
+  SIDE_STAKE_RELEASE
+  SIDE_STAKE_SPEND
+  SIDE_STAKE_WIN
+}
+
+enum KartaSideStakeStatus {
+  OFFERED
+  MATCHED
+  SETTLED
+  RETURNED
 }
 
 enum PaymentStatus {
@@ -434,6 +446,34 @@ model MatchSettlement {
   settledAt      DateTime @default(now())
 
   match Match @relation(fields: [matchId], references: [id], onDelete: Restrict)
+}
+
+/// A side stake at a Karta room: [backerId] backs [backedId] for one round
+/// between [starterId] and [receiverId]; [takerId] matches it by backing the
+/// other player. Both amounts are locked; the side of the winner takes both.
+model KartaSideStake {
+  id          String               @id @default(uuid())
+  tableId     String
+  round       Int
+  /// The round's match, set when the round starts.
+  matchId     String?
+  starterId   String
+  receiverId  String
+  backerId    String
+  backedId    String
+  takerId     String?
+  amountMinor BigInt
+  status      KartaSideStakeStatus @default(OFFERED)
+  winnerId    String?
+  /// Paid to the winning side (both amounts less the table's fee).
+  payoutMinor BigInt?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  closedAt    DateTime?
+
+  @@index([tableId, round])
+  @@index([matchId])
+  @@index([status, createdAt])
 }
 
 

@@ -10,7 +10,7 @@ import { PracticeLevel, practiceBot } from './practice.constants';
 
 export type BotAction = {
   playerId: string;
-  type: 'ROLL_FOR_START' | 'ROLL_DICE' | 'MOVE_TOKEN';
+  type: 'ROLL_FOR_START' | 'ROLL_DICE' | 'MOVE_TOKEN' | 'RESIGN';
   tokenId?: string;
 };
 
@@ -22,6 +22,14 @@ export function decideBotAction(
   botLevels: ReadonlyMap<string, PracticeLevel>,
 ): BotAction | null {
   const game = state.game;
+  if (game.phase === LudoMatchPhase.FINISHED) return null;
+  // No person left in the game (resigned, out or finished): bots do not play
+  // on alone. They step out one by one until the match is over.
+  const out = new Set([...game.winnerOrder, ...state.resignedPlayerIds]);
+  const active = game.players.map((player) => player.userId).filter((id) => !out.has(id));
+  if (active.length > 1 && active.every((id) => botLevels.has(id))) {
+    return { playerId: active[active.length - 1], type: 'RESIGN' };
+  }
   if (game.phase === LudoMatchPhase.PRE_GAME && game.turnPhase === LudoTurnPhase.START_ROLL) {
     const bot = state.startingRoll.candidatePlayerIds.find(
       (id) => botLevels.has(id) && state.startingRoll.rolls[id] === undefined,
@@ -62,7 +70,7 @@ export class BotDriverService implements OnModuleInit, OnModuleDestroy {
   private unsubscribe?: () => void;
 
   /** Pause before a bot acts, so people can follow (and animations finish). */
-  static delays = { ROLL_FOR_START: 700, ROLL_DICE: 900, MOVE_TOKEN: 1000 };
+  static delays = { ROLL_FOR_START: 700, ROLL_DICE: 900, MOVE_TOKEN: 1000, RESIGN: 300 };
 
   constructor(
     prisma: PrismaService,

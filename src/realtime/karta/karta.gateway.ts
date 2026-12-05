@@ -21,7 +21,9 @@ import { AuthenticatedSocket } from '../realtime.types';
 import { TurnGameGateway } from '../turn-game/turn-game-gateway';
 import { WsAckExceptionFilter } from '../ws-ack-exception.filter';
 import { toErrorAck } from '../ws-errors';
+import { ConflictException } from '@nestjs/common';
 import { KartaRuntimeService, KartaTurnTimerService } from './karta.game';
+import { KartaBotDriverService } from '../../practice/karta-bot-driver.service';
 import { KartaTableService } from './karta-table.service';
 
 export class KartaCallDto extends LudoCommandDto {
@@ -47,6 +49,38 @@ export class KartaTableAnswerDto {
   accept!: boolean;
 }
 
+export class KartaTableCreateDto {
+  @IsInt()
+  @Min(1)
+  @Max(100_000_000)
+  stakeMinor!: number;
+
+  @IsInt()
+  @Min(2)
+  @Max(4)
+  maxSeats!: number;
+}
+
+export class KartaSideStakeOfferDto {
+  @IsString()
+  @MinLength(1)
+  backedId!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(100_000_000)
+  amountMinor!: number;
+}
+
+export class KartaSideStakeIdDto {
+  @IsString()
+  @MinLength(1)
+  stakeId!: string;
+}
+
+/** Handshake feature of apps that know player-made rooms and side stakes. */
+export const KARTA_ROOMS_FEATURE = 'karta-rooms';
+
 /** Karta Lat Lat commands on the shared `/game` namespace. */
 @WebSocketGateway({ namespace: '/game' })
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
@@ -62,8 +96,13 @@ export class KartaGateway extends TurnGameGateway<
     publisher: RealtimePublisherService,
     chat: ChatService,
     private readonly tables: KartaTableService,
+    private readonly bots: KartaBotDriverService,
   ) {
     super(runtime, timer, publisher, chat);
+  }
+
+  protected override onJoined(state: KartaMatchRuntimeState): void {
+    void this.bots.consider(state); // practice: the bot may choose or deal first
   }
 
   /** Players join their match; others seated at its table watch it (read-only). */
@@ -136,6 +175,85 @@ export class KartaGateway extends TurnGameGateway<
   ): Promise<Ack> {
     try {
       return { ok: true, data: await this.tables.answerRaise(requireUser(socket).id, dto.accept) };
+    } catch (error) {
+      return toErrorAck(error);
+    }
+  }
+
+  /** Make a room: I host it, set its stake and seats, and start it when others join. */
+  @SubscribeMessage('karta:table:create')
+  tableCreate(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaTableCreateDto) {
+    return this.rooms(socket, (userId) => this.tables.create(userId, dto));
+  }
+
+  /** The host starts the room (it also starts by itself when full). */
+  @SubscribeMessage('karta:table:start')
+  tableStart(@ConnectedSocket() socket: AuthenticatedSocket) {
+    return this.rooms(socket, (userId) => this.tables.start(userId));
+  }
+
+  /** A new stake (up or down) from the next round; the other player answers. */
+  @SubscribeMessage('karta:table:stake')
+  tableStake(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaTableRaiseDto) {
+    return this.rooms(socket, (userId) => this.tables.proposeStake(userId, dto.amountMinor));
+  }
+
+  @SubscribeMessage('karta:table:stake_answer')
+  tableStakeAnswer(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaTableAnswerDto,
+  ) {
+    return this.rooms(socket, (userId) => this.tables.answerStake(userId, dto.accept));
+  }
+
+  /** The side stakes of the next round (or of the round in play). */
+  @SubscribeMessage('karta:table:stakes')
+  tableStakes(@ConnectedSocket() socket: AuthenticatedSocket) {
+    return this.rooms(socket, (userId) => this.tables.stakes(userId));
+  }
+
+  /** Back a player of the next round; someone backing the other player matches it. */
+  @SubscribeMessage('karta:table:bet')
+  tableBet(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaSideStakeOfferDto) {
+    return this.rooms(socket, async (userId) => {
+      await this.tables.offerSideStake(userId, dto.backedId, dto.amountMinor);
+      return this.tables.stakes(userId);
+    });
+  }
+
+  @SubscribeMessage('karta:table:bet_take')
+  tableBetTake(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaSideStakeIdDto) {
+    return this.rooms(socket, async (userId) => {
+      await this.tables.takeSideStake(userId, dto.stakeId);
+      return this.tables.stakes(userId);
+    });
+  }
+
+  @SubscribeMessage('karta:table:bet_withdraw')
+  tableBetWithdraw(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaSideStakeIdDto,
+  ) {
+    return this.rooms(socket, async (userId) => {
+      await this.tables.withdrawSideStake(userId, dto.stakeId);
+      return this.tables.stakes(userId);
+    });
+  }
+
+  /** Room commands need an app that shows rooms and side stakes. */
+  private async rooms(
+    socket: AuthenticatedSocket,
+    action: (userId: string) => Promise<unknown>,
+  ): Promise<Ack> {
+    try {
+      const userId = requireUser(socket).id;
+      const features: unknown = socket.handshake?.auth?.features;
+      if (!Array.isArray(features) || !features.includes(KARTA_ROOMS_FEATURE))
+        throw new ConflictException({
+          code: 'APP_UPDATE_REQUIRED',
+          message: 'Update the app to play in Karta rooms.',
+        });
+      return { ok: true, data: await action(userId) };
     } catch (error) {
       return toErrorAck(error);
     }

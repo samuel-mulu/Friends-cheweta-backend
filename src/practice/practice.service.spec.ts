@@ -38,8 +38,33 @@ async function harness() {
     },
   };
   const timeouts = { markJoined: jest.fn(async () => undefined) }; // MatchJoinTracker
-  const service = new PracticeService(prisma as any, ctx.redis, timeouts as any);
-  return { ...ctx, service, created, timeouts, setCommitted: (v: any) => (committed = v) };
+  let seatedAt: any = null;
+  const tables = {
+    mine: jest.fn(async () => seatedAt),
+    createPractice: jest.fn(async (userId: string, botIds: string[]) => ({
+      id: 'practice-table',
+      practice: true,
+      starterId: userId,
+      queue: botIds,
+    })),
+  };
+  const service = new PracticeService(
+    prisma as any,
+    ctx.redis,
+    timeouts as any,
+    undefined,
+    tables as any,
+  );
+  return {
+    ...ctx,
+    service,
+    created,
+    timeouts,
+    tables,
+    prisma,
+    setCommitted: (v: any) => (committed = v),
+    setSeatedAt: (v: any) => (seatedAt = v),
+  };
 }
 
 describe('PracticeService', () => {
@@ -90,7 +115,45 @@ describe('PracticeService', () => {
     expect(h.created[0].participants.create.map((p: any) => p.color)).toEqual(['GREEN', 'BLUE']);
   });
 
-  it('only Ludo can be practised with more players', async () => {
+  it('Karta 1v1: a free Karta Lat Lat match against the level bot', async () => {
+    h.prisma.gameMode.findFirst.mockResolvedValueOnce({
+      id: 'karta-10',
+      gameId: 'karta',
+      rulesVersion: 'KARTA_LATLAT_V1',
+    } as any);
+    const result = await h.service.start('human', 'NORMAL', cmd(8), 4, 'KARTA');
+    expect(result).toMatchObject({ matchId: 'pm-1', gameCode: 'KARTA' });
+    expect(h.created[0]).toMatchObject({ rulesVersion: 'KARTA_LATLAT_V1', stakeAmountMinor: 0n });
+    expect(h.created[0].participants.create).toEqual([
+      { userId: 'human', seat: 0, color: undefined },
+      { userId: 'bot-normal', seat: 1, color: undefined },
+    ]);
+    expect(h.timeouts.markJoined).toHaveBeenCalledWith('pm-1', 'bot-normal');
+  });
+
+  it('Karta 3–4 players: a practice table with bots in line (no match yet)', async () => {
+    const result = await h.service.start('human', 'EASY', cmd(9), 4, 'KARTA', undefined, 4);
+    expect(result).toMatchObject({ matchId: null, tableId: 'practice-table', gameCode: 'KARTA' });
+    expect(h.tables.createPractice).toHaveBeenCalledWith('human', [
+      'bot-easy',
+      'bot-hard',
+      'bot-normal',
+    ]);
+    expect(h.created).toHaveLength(0);
+  });
+
+  it('back to my practice table; a real table must be left first', async () => {
+    h.setSeatedAt({ id: 'pt', practice: true });
+    expect(await h.service.start('human', 'EASY', cmd(10), 4, 'KARTA', undefined, 3)).toMatchObject(
+      { tableId: 'pt', resumed: true },
+    );
+    h.setSeatedAt({ id: 'real', practice: false });
+    await expect(h.service.start('human', 'EASY', cmd(11), 4, 'LUDO')).rejects.toMatchObject({
+      response: { code: 'TABLE_ALREADY_SEATED' },
+    });
+  });
+
+  it('only Ludo and Karta can be practised with more players', async () => {
     await expect(
       h.service.start('human', 'HARD', cmd(6), 4, 'DAMA', undefined, 3),
     ).rejects.toMatchObject({ response: { code: 'PRACTICE_PLAYERS_NOT_SUPPORTED' } });

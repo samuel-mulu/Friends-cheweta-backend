@@ -57,13 +57,74 @@ describe('decideBotAction', () => {
     expect(action?.type).toBe('MOVE_TOKEN');
     expect(new LudoEngine().getLegalTokenIds(state.game, 'bot', 6)).toContain(action?.tokenId);
   });
+
+  describe('when no person is left in the game', () => {
+    const twoBots = new Map([
+      ['bot', 'HARD' as const],
+      ['bot2', 'EASY' as const],
+    ]);
+    const threePlayers = (overrides: (s: LudoMatchRuntimeState) => void) => {
+      const game = createInitialLudoState('m1', ['human', 'bot', 'bot2'], 'LUDO_CLASSIC_V2');
+      const state: LudoMatchRuntimeState = {
+        game,
+        startingRoll: { round: 1, candidatePlayerIds: ['human', 'bot', 'bot2'], rolls: {} },
+        resignedPlayerIds: [],
+      };
+      overrides(state);
+      return state;
+    };
+
+    it('a bot resigns instead of playing on after the person resigned', () => {
+      const state = threePlayers((s) => {
+        s.game.phase = LudoMatchPhase.PLAYING;
+        s.game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
+        s.game.currentPlayerId = 'bot';
+        s.resignedPlayerIds = ['human'];
+      });
+      expect(decideBotAction(state, twoBots)).toEqual({ playerId: 'bot2', type: 'RESIGN' });
+    });
+
+    it('also during the starting roll, and after the person finished', () => {
+      expect(
+        decideBotAction(
+          threePlayers((s) => (s.resignedPlayerIds = ['human'])),
+          twoBots,
+        ),
+      ).toEqual({ playerId: 'bot2', type: 'RESIGN' });
+      const finished = threePlayers((s) => {
+        s.game.phase = LudoMatchPhase.PLAYING;
+        s.game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
+        s.game.currentPlayerId = 'bot';
+        s.game.winnerOrder = ['human'];
+      });
+      expect(decideBotAction(finished, twoBots)?.type).toBe('RESIGN');
+    });
+
+    it('plays normally while the person is still in', () => {
+      const state = threePlayers((s) => {
+        s.game.phase = LudoMatchPhase.PLAYING;
+        s.game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
+        s.game.currentPlayerId = 'bot';
+        s.resignedPlayerIds = ['bot2'];
+      });
+      expect(decideBotAction(state, twoBots)).toEqual({ playerId: 'bot', type: 'ROLL_DICE' });
+    });
+
+    it('does nothing once the match is finished', () => {
+      const state = threePlayers((s) => {
+        s.game.phase = LudoMatchPhase.FINISHED;
+        s.resignedPlayerIds = ['human'];
+      });
+      expect(decideBotAction(state, twoBots)).toBeNull();
+    });
+  });
 });
 
 describe('BotDriverService (full practice game, real Redis runtime)', () => {
   it('plays the bot side through the authoritative runtime until the match finishes', async () => {
     const { redis, cleanup } = await createTestRedis();
     const savedDelays = BotDriverService.delays;
-    BotDriverService.delays = { ROLL_FOR_START: 0, ROLL_DICE: 0, MOVE_TOKEN: 0 };
+    BotDriverService.delays = { ROLL_FOR_START: 0, ROLL_DICE: 0, MOVE_TOKEN: 0, RESIGN: 0 };
     try {
       const match = {
         id: 'm1',
@@ -163,4 +224,92 @@ describe('BotDriverService (full practice game, real Redis runtime)', () => {
       await cleanup();
     }
   }, 60_000);
+
+  it('3-player practice: when the person resigns, the match ends instead of the bots playing on', async () => {
+    const { redis, cleanup } = await createTestRedis();
+    const savedDelays = BotDriverService.delays;
+    BotDriverService.delays = { ROLL_FOR_START: 0, ROLL_DICE: 0, MOVE_TOKEN: 0, RESIGN: 0 };
+    try {
+      const match = {
+        id: 'm3',
+        status: MatchStatus.READY as MatchStatus,
+        entrySecuredAt: new Date(),
+        rulesVersion: 'LUDO_CLASSIC_V2',
+        tokensToWin: 4,
+        game: { code: 'LUDO' },
+        participants: [
+          { userId: 'human', seat: 0 },
+          { userId: 'bot', seat: 1 },
+          { userId: 'bot2', seat: 2 },
+        ],
+      };
+      const prisma = {
+        match: {
+          findUnique: jest.fn(async () => ({ ...match })),
+          updateMany: jest.fn(async () => ({ count: 1 })),
+        },
+        matchParticipant: { findUnique: jest.fn(async () => ({ id: 'p' })) },
+        user: {
+          findMany: jest.fn(async () => [
+            { id: 'human', isBot: false, phoneNumber: '+251922000001' },
+            {
+              id: 'bot',
+              isBot: true,
+              phoneNumber: normalizeEthiopianPhone(PRACTICE_BOTS.HARD.phone),
+            },
+            {
+              id: 'bot2',
+              isBot: true,
+              phoneNumber: normalizeEthiopianPhone(PRACTICE_BOTS.EASY.phone),
+            },
+          ]),
+        },
+      };
+      const history = {
+        persistExecution: jest.fn(async () => undefined),
+        saveCheckpoint: jest.fn(async () => undefined),
+        getCheckpoint: jest.fn(async () => null),
+        getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
+        hasCommand: jest.fn(async () => false),
+      };
+      const runtime = new LudoRuntimeService(
+        prisma as any,
+        redis,
+        new LudoRuntimeRepository(redis, { get: () => 3600 } as any),
+        new GameEntryService(prisma as any, {} as any),
+        { settleMatchResult: jest.fn(async () => undefined) } as any,
+        history as any,
+      );
+      const published: string[] = [];
+      const driver = new BotDriverService(
+        prisma as any,
+        runtime,
+        { publishTurnGame: (r: any) => published.push(...r.events.map((e: any) => e.type)) } as any,
+        { afterCommand: jest.fn(async () => undefined) } as any,
+      );
+      driver.onModuleInit();
+
+      const joined = await runtime.getSnapshot('m3', 'human');
+      await runtime.execute({
+        matchId: 'm3',
+        type: 'RESIGN',
+        playerId: 'human',
+        commandId: 'human-resigns',
+        expectedVersion: joined.game.version,
+      });
+
+      let final = (await runtime.getStoredSnapshot('m3'))!;
+      for (let i = 0; i < 200 && final.game.phase !== LudoMatchPhase.FINISHED; i += 1) {
+        await sleep(5);
+        final = (await runtime.getStoredSnapshot('m3'))!;
+      }
+      expect(final.game.phase).toBe(LudoMatchPhase.FINISHED);
+      expect(final.game.winnerOrder[final.game.winnerOrder.length - 1]).toBe('human');
+      expect(published).not.toContain('DICE_ROLLED'); // the bots never played on alone
+      driver.onModuleDestroy();
+    } finally {
+      BotDriverService.delays = savedDelays;
+      await cleanup();
+    }
+  }, 30_000);
 });

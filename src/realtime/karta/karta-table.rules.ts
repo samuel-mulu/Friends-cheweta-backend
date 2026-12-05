@@ -9,7 +9,12 @@
  *
  *   A starts, B receives, queue C D.  B wins → B starts, C receives, queue D A.
  */
-export type KartaTableStatus = 'PLAYING' | 'BETWEEN' | 'CLOSED';
+/**
+ * OPEN: made by a player, waiting for others (no round yet); its host starts
+ * it. BETWEEN: the gap before the next round (stake changes and side stakes
+ * are settled here). PLAYING: a round is in play.
+ */
+export type KartaTableStatus = 'OPEN' | 'PLAYING' | 'BETWEEN' | 'CLOSED';
 
 export type KartaTable = {
   id: string;
@@ -30,8 +35,21 @@ export type KartaTable = {
   status: KartaTableStatus;
   /** BETWEEN: when the next round starts (ms). */
   nextAt: number | null;
-  /** A raise one current player asked for, waiting for the other's answer. */
-  raise: { amountMinor: string; byUserId: string } | null;
+  /**
+   * A new stake (up or down) one of the two players asked for, waiting for
+   * the other's answer; it applies from the next round.
+   */
+  stakeChange?: { amountMinor: string; byUserId: string } | null;
+  /** Who made the room; only they can start it (passed on if they leave first). */
+  hostId?: string;
+  /** Free practice against bots: no stakes, no side stakes. */
+  practice?: boolean;
+  /** BETWEEN: the gap may wait for answers until this time (ms), never longer. */
+  holdUntil?: number | null;
+  /** BETWEEN: when the gap began (the hold never goes past a fixed cap from here). */
+  gapStartedAt?: number | null;
+  /** Practice: the bots at the table (always present, never pay). */
+  botIds?: string[];
   /** The last round's result, shown to everyone between rounds. */
   last: { round: number; winnerId: string; loserId: string; payoutMinor: string } | null;
   /** Players of the round in play who left the table (dropped when it ends). */
@@ -105,4 +123,36 @@ export function withoutPlayer(table: KartaTable, userId: string): KartaTable {
   // The starter left between rounds: the first in the queue starts.
   const [next, ...rest] = table.queue;
   return next ? { ...table, starterId: next, queue: rest } : { ...table, status: 'CLOSED' };
+}
+
+/** The two players of the next round while BETWEEN (or of the first one while OPEN). */
+export function upcomingPair(table: KartaTable): { starterId: string; receiverId: string } | null {
+  if (table.status === 'PLAYING' && table.receiverId)
+    return { starterId: table.starterId, receiverId: table.receiverId };
+  if (table.status !== 'BETWEEN' && table.status !== 'OPEN') return null;
+  const receiverId = table.queue[0];
+  return receiverId ? { starterId: table.starterId, receiverId } : null;
+}
+
+/**
+ * Who may ask for a new stake: the two playing a round, or between rounds
+ * the two who play next. Practice tables have no stake.
+ */
+export function canProposeStake(table: KartaTable, userId: string): boolean {
+  if (table.practice) return false;
+  const pair = upcomingPair(table);
+  if (table.status !== 'PLAYING' && table.status !== 'BETWEEN') return false;
+  return Boolean(pair && (pair.starterId === userId || pair.receiverId === userId));
+}
+
+/** The host starts an open room once someone has joined them. */
+export const canStart = (table: KartaTable, userId: string): boolean =>
+  table.status === 'OPEN' && (table.hostId ?? table.starterId) === userId && table.queue.length >= 1;
+
+/** Someone leaves an open room: out at once; the host role passes on. */
+export function leaveOpenRoom(table: KartaTable, userId: string): KartaTable {
+  const next = withoutPlayer(table, userId);
+  if (next.status === 'CLOSED') return next;
+  const hostId = (table.hostId ?? table.starterId) === userId ? next.starterId : table.hostId;
+  return { ...next, hostId };
 }
