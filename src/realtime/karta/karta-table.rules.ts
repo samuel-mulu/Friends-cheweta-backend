@@ -16,6 +16,30 @@
  */
 export type KartaTableStatus = 'OPEN' | 'PLAYING' | 'BETWEEN' | 'CLOSED';
 
+export type KartaCallAnswer = 'IN' | 'OUT';
+
+/**
+ * A stake call ("who's in at 100?"): anyone in the line calls a new stake, up
+ * or down; everyone else seated answers In or Out. It is decided between
+ * rounds (never during a deal); no answer counts as Out.
+ */
+export type KartaStakeCall = {
+  amountMinor: string;
+  byUserId: string;
+  answers: Record<string, KartaCallAnswer>;
+  /** Answers close at this time (ms); later if a round is still being played. */
+  endsAt: number;
+};
+
+/** How the last call went, shown until the next round starts. */
+export type KartaCallResult = {
+  amountMinor: string;
+  byUserId: string;
+  passed: boolean;
+  inIds: string[];
+  outIds: string[];
+};
+
 export type KartaTable = {
   id: string;
   gameId: string;
@@ -48,6 +72,14 @@ export type KartaTable = {
   holdUntil?: number | null;
   /** BETWEEN: when the gap began (the hold never goes past a fixed cap from here). */
   gapStartedAt?: number | null;
+  /** The open stake call, if any. */
+  call?: KartaStakeCall | null;
+  /** The last call's result (cleared when the next round starts). */
+  lastCall?: KartaCallResult | null;
+  /** Seated but sitting out: keep their seat, watch, play nothing, pay nothing. */
+  bench?: string[];
+  /** The round in which each player last called (one call per player per round). */
+  callRounds?: Record<string, number>;
   /** Practice: the bots at the table (always present, never pay). */
   botIds?: string[];
   /** The last round's result, shown to everyone between rounds. */
@@ -57,12 +89,15 @@ export type KartaTable = {
   createdAt: string;
 };
 
-/** Everyone seated, in turn order: starter, receiver, then the queue. */
-export const seatedIds = (table: KartaTable): string[] => [
+/** Everyone in the line, in turn order: starter, receiver, then the queue. */
+export const activeIds = (table: KartaTable): string[] => [
   table.starterId,
   ...(table.receiverId ? [table.receiverId] : []),
   ...table.queue,
 ];
+
+/** Everyone seated: the line, then those sitting out. */
+export const seatedIds = (table: KartaTable): string[] => [...activeIds(table), ...(table.bench ?? [])];
 
 export const freeSeats = (table: KartaTable): number =>
   table.status === 'CLOSED' ? 0 : table.maxSeats - seatedIds(table).length;
@@ -117,12 +152,37 @@ export function nextRoundSeats(
 
 /** Someone leaves while not playing a round: out of the seats at once. */
 export function withoutPlayer(table: KartaTable, userId: string): KartaTable {
-  if (table.starterId !== userId) {
-    return { ...table, queue: table.queue.filter((id) => id !== userId) };
-  }
+  const bench = (table.bench ?? []).filter((id) => id !== userId);
+  const call = table.call?.byUserId === userId ? null : (table.call ?? null);
+  const base: KartaTable = { ...table, bench, call };
+  if (table.starterId !== userId)
+    return waitIfShort({ ...base, queue: table.queue.filter((id) => id !== userId) });
   // The starter left between rounds: the first in the queue starts.
   const [next, ...rest] = table.queue;
-  return next ? { ...table, starterId: next, queue: rest } : { ...table, status: 'CLOSED' };
+  if (next) return waitIfShort({ ...base, starterId: next, queue: rest });
+  // Only people sitting out are left: the first of them holds the room.
+  const [benched, ...others] = bench;
+  return benched
+    ? waitIfShort({ ...base, starterId: benched, queue: [], bench: others })
+    : { ...table, status: 'CLOSED' };
+}
+
+/**
+ * Fewer than two in the line while others sit out: the room waits like an
+ * open room (its starter hosts it) until someone comes back in or joins.
+ */
+function waitIfShort(table: KartaTable): KartaTable {
+  if (table.status !== 'BETWEEN' || table.queue.length > 0 || !(table.bench ?? []).length)
+    return table;
+  return {
+    ...table,
+    status: 'OPEN',
+    hostId: table.starterId,
+    nextAt: null,
+    holdUntil: null,
+    gapStartedAt: null,
+    call: null,
+  };
 }
 
 /** The two players of the next round while BETWEEN (or of the first one while OPEN). */
@@ -155,4 +215,98 @@ export function leaveOpenRoom(table: KartaTable, userId: string): KartaTable {
   if (next.status === 'CLOSED') return next;
   const hostId = (table.hostId ?? table.starterId) === userId ? next.starterId : table.hostId;
   return { ...next, hostId };
+}
+
+/** How long everyone has to answer a call (from the call, or from the end of the round). */
+export const CALL_ANSWER_MS = 20_000;
+export const CALL_AFTER_ROUND_MS = 10_000;
+
+/** Why [userId] cannot call a stake now (an error code), or null. */
+export function cannotCall(table: KartaTable, userId: string): string | null {
+  if (table.practice) return 'TABLE_PRACTICE';
+  if (table.status !== 'PLAYING' && table.status !== 'BETWEEN') return 'TABLE_NOT_STARTED';
+  if (table.call) return 'TABLE_CALL_OPEN';
+  if (!activeIds(table).includes(userId)) return 'TABLE_SITTING_OUT';
+  if (table.callRounds?.[userId] === table.round) return 'TABLE_CALL_USED';
+  return null;
+}
+
+/** Everyone who answers the open call: all seated but the caller. */
+export const callVoters = (table: KartaTable): string[] =>
+  seatedIds(table).filter((id) => id !== table.call?.byUserId);
+
+export const callAnswered = (table: KartaTable): boolean =>
+  Boolean(table.call) && callVoters(table).every((id) => table.call!.answers[id]);
+
+/** May the open call be decided now? Only between rounds: all answered, or time is up. */
+export const callDue = (table: KartaTable, nowMs: number): boolean =>
+  Boolean(table.call) &&
+  table.status === 'BETWEEN' &&
+  (callAnswered(table) || nowMs >= table.call!.endsAt);
+
+/**
+ * Decide the call (between rounds). Two or more In: the new stake applies;
+ * those In keep their order (the dealer stays if In, else the first In in
+ * line deals), those sitting out who said In join the back of the line, and
+ * those Out sit out (keeping their seat). Fewer than two In: nothing changes.
+ */
+export function resolveCall(table: KartaTable): KartaTable {
+  const call = table.call;
+  if (!call) return table;
+  const isIn = (id: string) => id === call.byUserId || call.answers[id] === 'IN';
+  const line = [table.starterId, ...table.queue];
+  const bench = table.bench ?? [];
+  const active = [...line.filter(isIn), ...bench.filter(isIn)];
+  const result = (passed: boolean): KartaCallResult => ({
+    amountMinor: call.amountMinor,
+    byUserId: call.byUserId,
+    passed,
+    inIds: active,
+    outIds: seatedIds(table).filter((id) => !isIn(id)),
+  });
+  if (active.length < 2) return { ...table, call: null, lastCall: result(false) };
+  const [starterId, ...queue] = active;
+  return {
+    ...table,
+    starterId,
+    queue,
+    bench: [...bench.filter((id) => !isIn(id)), ...line.filter((id) => !isIn(id))],
+    stakeMinor: call.amountMinor,
+    call: null,
+    lastCall: result(true),
+  };
+}
+
+/**
+ * Sit out: keep the seat, leave the line (free). Not while playing a round,
+ * and two must stay in the line. Between rounds a dealer who sits out hands
+ * the deal to the first in line.
+ */
+export function sitOut(table: KartaTable, userId: string): KartaTable | string {
+  if (table.practice) return 'TABLE_PRACTICE';
+  if (table.status !== 'PLAYING' && table.status !== 'BETWEEN') return 'TABLE_NOT_STARTED';
+  if ((table.bench ?? []).includes(userId)) return table;
+  if (inRound(table, userId)) return 'TABLE_IN_ROUND';
+  if (activeIds(table).length <= 2) return 'TABLE_NEED_TWO';
+  const answers = table.call ? { ...table.call.answers, [userId]: 'OUT' as const } : null;
+  const line =
+    table.starterId === userId
+      ? { starterId: table.queue[0], queue: table.queue.slice(1) }
+      : { queue: table.queue.filter((id) => id !== userId) };
+  return {
+    ...table,
+    ...line,
+    bench: [...(table.bench ?? []), userId],
+    call: table.call && answers ? { ...table.call, answers } : (table.call ?? null),
+  };
+}
+
+/** Back in: to the back of the line, at the current stake. */
+export function sitIn(table: KartaTable, userId: string): KartaTable | string {
+  if (!(table.bench ?? []).includes(userId)) return table;
+  return {
+    ...table,
+    queue: [...table.queue, userId],
+    bench: (table.bench ?? []).filter((id) => id !== userId),
+  };
 }
