@@ -148,37 +148,21 @@ export async function seedCatalog(prisma: PrismaClient): Promise<{ bots: number 
     code: string;
     name: string;
     stakeAmountMinor: bigint;
-    rules?: string;
-    seats?: number;
   }> = [
+    // 1v1 stakes; 2–4 player Karta is played in rooms players make.
     { code: 'KARTA_1V1_10', name: 'Karta Lat Lat 1v1 - 10 ETB', stakeAmountMinor: 1000n },
     { code: 'KARTA_1V1_20', name: 'Karta Lat Lat 1v1 - 20 ETB', stakeAmountMinor: 2000n },
     { code: 'KARTA_1V1_50', name: 'Karta Lat Lat 1v1 - 50 ETB', stakeAmountMinor: 5000n },
-    // Queue tables (up to 4 seats): winner stays as starter, every round pays at once.
-    {
-      code: 'KARTA_TABLE4_10',
-      name: 'Karta table - 10 ETB',
-      stakeAmountMinor: 1000n,
-      rules: 'KARTA_TABLE_V1',
-      seats: 4,
-    },
-    {
-      code: 'KARTA_TABLE4_20',
-      name: 'Karta table - 20 ETB',
-      stakeAmountMinor: 2000n,
-      rules: 'KARTA_TABLE_V1',
-      seats: 4,
-    },
   ];
   for (const mode of kartaModes) {
     const data = {
       gameId: karta.id,
       name: mode.name,
-      playerCount: mode.seats ?? 2,
+      playerCount: 2,
       stakeAmountMinor: mode.stakeAmountMinor,
       platformFeeBps: 0,
       turnDurationSeconds: 15,
-      rulesVersion: mode.rules ?? 'KARTA_LATLAT_V1',
+      rulesVersion: 'KARTA_LATLAT_V1',
       enabled: true,
     };
     await prisma.gameMode.upsert({

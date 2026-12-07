@@ -15,7 +15,7 @@ const factories: Array<{ name: string; make: BotFactory }> = [
 const count = Number.parseInt(process.argv[2] ?? '5000', 10);
 if (!Number.isInteger(count) || count <= 0)
   throw new Error('Game count must be a positive integer.');
-const rulesVersion = process.argv[3] ?? 'LUDO_CLASSIC_V1';
+const rulesVersion = process.argv[3] ?? 'LUDO_CLASSIC_V3';
 if (!isLudoRulesVersion(rulesVersion)) throw new Error(`Unknown rules version ${rulesVersion}`);
 
 const wins: Record<string, number> = {};

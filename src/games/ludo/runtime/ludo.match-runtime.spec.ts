@@ -213,7 +213,7 @@ describe('LudoMatchRuntime', () => {
     game.currentPlayerId = 'p1';
     game.players[0].tokens.forEach((token, index) => {
       token.state = index === 0 ? LudoTokenState.HOME_PATH : LudoTokenState.FINISHED;
-      token.progress = index === 0 ? 56 : 57;
+      token.progress = index === 0 ? 55 : 56;
     });
 
     const runtime = LudoMatchRuntime.restore(
@@ -225,13 +225,12 @@ describe('LudoMatchRuntime', () => {
       new FixedDiceProvider([1]),
     );
 
-    runtime.execute({ type: 'ROLL_DICE', commandId: 'roll', playerId: 'p1', expectedVersion: 0 });
+    // The only legal move (RED-1 home with a 1) is played with the roll.
     const result = runtime.execute({
-      type: 'MOVE_TOKEN',
-      commandId: 'move',
+      type: 'ROLL_DICE',
+      commandId: 'roll',
       playerId: 'p1',
-      tokenId: 'RED-1',
-      expectedVersion: 1,
+      expectedVersion: 0,
     });
     expect(result.events.some((event) => event.type === LudoRuntimeEventType.MATCH_FINISHED)).toBe(
       true,
@@ -311,11 +310,11 @@ describe('LudoMatchRuntime', () => {
       // p1 is one step from home with the other three already there.
       game.players[0].tokens.forEach((token, index) => {
         token.state = index === 0 ? LudoTokenState.HOME_PATH : LudoTokenState.FINISHED;
-        token.progress = index === 0 ? 56 : 57;
+        token.progress = index === 0 ? 55 : 56;
       });
       // p3 has one token home; p4 is further along the track than p2.
       game.players[2].tokens[0].state = LudoTokenState.FINISHED;
-      game.players[2].tokens[0].progress = 57;
+      game.players[2].tokens[0].progress = 56;
       game.players[3].tokens[0].state = LudoTokenState.ACTIVE;
       game.players[3].tokens[0].progress = 30;
       game.players[1].tokens[0].state = LudoTokenState.ACTIVE;
@@ -332,14 +331,8 @@ describe('LudoMatchRuntime', () => {
 
     it('the match ends at the first winner; the rest are ranked by progress', () => {
       const runtime = fourPlayerRuntime();
+      // The only legal move (RED-1 home) is played with the roll.
       runtime.execute({ type: 'ROLL_DICE', commandId: 'roll', playerId: 'p1', expectedVersion: 0 });
-      runtime.execute({
-        type: 'MOVE_TOKEN',
-        commandId: 'move',
-        playerId: 'p1',
-        tokenId: 'RED-1',
-        expectedVersion: 1,
-      });
       const game = runtime.getState().game;
       expect(game.phase).toBe(LudoMatchPhase.FINISHED);
       expect(game.winnerOrder).toEqual(['p1', 'p3', 'p4', 'p2']);
@@ -358,13 +351,6 @@ describe('LudoMatchRuntime', () => {
       const runtime = fourPlayerRuntime();
       runtime.execute({ type: 'RESIGN', commandId: 'leave', playerId: 'p3', expectedVersion: 0 });
       runtime.execute({ type: 'ROLL_DICE', commandId: 'roll', playerId: 'p1', expectedVersion: 1 });
-      runtime.execute({
-        type: 'MOVE_TOKEN',
-        commandId: 'move',
-        playerId: 'p1',
-        tokenId: 'RED-1',
-        expectedVersion: 2,
-      });
       expect(runtime.getState().game.winnerOrder).toEqual(['p1', 'p4', 'p2', 'p3']);
     });
   });

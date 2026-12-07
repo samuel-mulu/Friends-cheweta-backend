@@ -5,7 +5,7 @@ import {
   SubscribeMessage,
   WebSocketGateway,
 } from '@nestjs/websockets';
-import { IsBoolean, IsIn, IsInt, IsString, Max, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsString, Max, Min, MinLength } from 'class-validator';
 import { ChatService } from '../../chat/chat.service';
 import {
   KARTA_RANKS,
@@ -37,16 +37,11 @@ export class KartaTableJoinDto {
   tableId!: string;
 }
 
-export class KartaTableRaiseDto {
+export class KartaTableAmountDto {
   @IsInt()
   @Min(1)
   @Max(100_000_000)
   amountMinor!: number;
-}
-
-export class KartaTableAnswerDto {
-  @IsBoolean()
-  accept!: boolean;
 }
 
 export class KartaCallAnswerDto {
@@ -135,17 +130,10 @@ export class KartaGateway extends TurnGameGateway<
     }
   }
 
-  /** Join the back of a table's queue while a seat is free. */
+  /** Join the back of a room's line while a seat is free. */
   @SubscribeMessage('karta:table:join')
-  async tableJoin(
-    @ConnectedSocket() socket: AuthenticatedSocket,
-    @MessageBody() dto: KartaTableJoinDto,
-  ): Promise<Ack> {
-    try {
-      return { ok: true, data: await this.tables.join(requireUser(socket).id, dto.tableId) };
-    } catch (error) {
-      return toErrorAck(error);
-    }
+  tableJoin(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaTableJoinDto) {
+    return this.rooms(socket, (userId) => this.tables.join(userId, dto.tableId));
   }
 
   @SubscribeMessage('karta:table:leave')
@@ -153,33 +141,6 @@ export class KartaGateway extends TurnGameGateway<
     try {
       await this.tables.leave(requireUser(socket).id);
       return { ok: true };
-    } catch (error) {
-      return toErrorAck(error);
-    }
-  }
-
-  @SubscribeMessage('karta:table:raise')
-  async tableRaise(
-    @ConnectedSocket() socket: AuthenticatedSocket,
-    @MessageBody() dto: KartaTableRaiseDto,
-  ): Promise<Ack> {
-    try {
-      return {
-        ok: true,
-        data: await this.tables.proposeRaise(requireUser(socket).id, dto.amountMinor),
-      };
-    } catch (error) {
-      return toErrorAck(error);
-    }
-  }
-
-  @SubscribeMessage('karta:table:raise_answer')
-  async tableRaiseAnswer(
-    @ConnectedSocket() socket: AuthenticatedSocket,
-    @MessageBody() dto: KartaTableAnswerDto,
-  ): Promise<Ack> {
-    try {
-      return { ok: true, data: await this.tables.answerRaise(requireUser(socket).id, dto.accept) };
     } catch (error) {
       return toErrorAck(error);
     }
@@ -200,20 +161,11 @@ export class KartaGateway extends TurnGameGateway<
     return this.rooms(socket, (userId) => this.tables.start(userId));
   }
 
-  /** A new stake (up or down) from the next round; the other player answers. */
-  @SubscribeMessage('karta:table:stake')
-  tableStake(
-    @ConnectedSocket() socket: AuthenticatedSocket,
-    @MessageBody() dto: KartaTableRaiseDto,
-  ) {
-    return this.rooms(socket, (userId) => this.tables.proposeStake(userId, dto.amountMinor));
-  }
-
   /** "Who's in at this stake?": anyone in the line calls; everyone else answers. */
   @SubscribeMessage('karta:table:call')
   tableCall(
     @ConnectedSocket() socket: AuthenticatedSocket,
-    @MessageBody() dto: KartaTableRaiseDto,
+    @MessageBody() dto: KartaTableAmountDto,
   ) {
     return this.rooms(socket, (userId) => this.tables.callStake(userId, dto.amountMinor));
   }
@@ -236,14 +188,6 @@ export class KartaGateway extends TurnGameGateway<
   @SubscribeMessage('karta:table:sit_in')
   tableSitIn(@ConnectedSocket() socket: AuthenticatedSocket) {
     return this.rooms(socket, (userId) => this.tables.sitIn(userId));
-  }
-
-  @SubscribeMessage('karta:table:stake_answer')
-  tableStakeAnswer(
-    @ConnectedSocket() socket: AuthenticatedSocket,
-    @MessageBody() dto: KartaTableAnswerDto,
-  ) {
-    return this.rooms(socket, (userId) => this.tables.answerStake(userId, dto.accept));
   }
 
   /** The side stakes of the next round (or of the round in play). */

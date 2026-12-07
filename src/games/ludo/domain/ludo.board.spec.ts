@@ -53,20 +53,6 @@ describe('Ludo board geometry', () => {
     });
   });
 
-  describe('legacy board (V1/V2) keeps the stored 52-square lap', () => {
-    it.each(['LUDO_CLASSIC_V1', 'LUDO_CLASSIC_V2'] as const)('%s', (version) => {
-      const board = boardFor(version);
-      expect(board).toMatchObject({ trackLast: 51, homeStart: 52, homeLast: 56, finish: 57 });
-      for (const color of COLORS) {
-        // One square past the door: the cell just before the colour's own start.
-        expect(toGlobalTrackIndex(board, color, 51)).toBe((LUDO_START_INDEX[color] + 51) % 52);
-      }
-      expect(canFinishWithRoll(board, 55, 2)).toBe(true);
-      expect(canFinishWithRoll(board, 55, 3)).toBe(false);
-      expect(canFinishWithRoll(board, 57, 1)).toBe(false);
-    });
-  });
-
   it('lists every square a move visits, with a yard exit as a single hop', () => {
     expect(progressPath(-1, 0)).toEqual([-1, 0]);
     expect(progressPath(10, 14)).toEqual([10, 11, 12, 13, 14]);
@@ -92,10 +78,5 @@ describe('Ludo board geometry', () => {
     expect(() => assertValidLudoState(v3)).toThrow();
     v3.players[0].tokens[0].state = LudoTokenState.HOME_PATH;
     expect(() => assertValidLudoState(v3)).not.toThrow();
-
-    const v2 = createInitialLudoState('m', ['a', 'b'], 'LUDO_CLASSIC_V2');
-    v2.players[0].tokens[0].state = LudoTokenState.ACTIVE;
-    v2.players[0].tokens[0].progress = 51;
-    expect(() => assertValidLudoState(v2)).not.toThrow();
   });
 });

@@ -1,5 +1,11 @@
 # Friends Game Hub — LUDO_CLASSIC_V1
 
+> **Retired.** V1 and V2 are no longer in the engine. Ludo plays `LUDO_CLASSIC_V3`
+> (and its types `LUDO_NO_CAPTURE_V1`, `LUDO_MISSED_CAPTURE_V1`): these rules plus
+> extra rolls for a capture and for a token home, a lone legal move played
+> automatically, and the standard 51-square lap (finish at progress 56). The dice
+> proof still starts with the fixed label `LUDO_CLASSIC_V1` (see `fairness.ts`).
+
 Status: frozen domain rules for B6. The move engine is implemented in B7+, not in B6.
 
 ## Source-supported rules adopted

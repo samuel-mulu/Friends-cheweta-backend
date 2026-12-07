@@ -3,7 +3,6 @@ import { createTestRedis } from '../../test-utils/redis-test.util';
 import { KartaTableService } from './karta-table.service';
 import {
   afterRound,
-  canProposeStake,
   canStart,
   cannotCall,
   leaveOpenRoom,
@@ -36,7 +35,6 @@ function baseTable(extra: Partial<KartaTable> = {}): KartaTable {
     matchId: 'm1',
     status: 'PLAYING',
     nextAt: null,
-    stakeChange: null,
     last: null,
     leaving: [],
     createdAt: new Date(0).toISOString(),
@@ -117,16 +115,6 @@ describe('Karta table seating rules', () => {
       queue: ['C'],
     });
     expect(leaveOpenRoom(open, 'A').status).toBe('CLOSED');
-  });
-
-  it('only the two players of the round (or of the next one) may change the stake', () => {
-    const playing = baseTable();
-    expect(canProposeStake(playing, 'A')).toBe(true);
-    expect(canProposeStake(playing, 'C')).toBe(false);
-    const between = afterRound(playing, 'A', 'B', '0', 0, 0); // next: A vs C
-    expect(canProposeStake(between, 'C')).toBe(true);
-    expect(canProposeStake(between, 'B')).toBe(false);
-    expect(canProposeStake({ ...between, practice: true }, 'A')).toBe(false);
   });
 
   it('a starter leaving between rounds hands the deal to the first in the queue', () => {
@@ -240,7 +228,7 @@ async function harness() {
   const gameModes = new Map<string, any>([
     [
       'KARTA_1V1_10',
-      { id: 'karta-1v1', gameId: 'karta', platformFeeBps: 0, turnDurationSeconds: 15 },
+      { id: 'karta-1v1', gameId: 'karta', platformFeeBps: 500, turnDurationSeconds: 15 },
     ],
   ]);
   const created: any[] = [];
@@ -285,7 +273,7 @@ async function harness() {
     createSecuredMatch: jest.fn(async (input: any) => {
       const existing = matches.get(input.matchmakingKey);
       if (existing) return existing;
-      const match = { id: `match-${matches.size + 2}`, ...input };
+      const match = { id: `m${matches.size + 1}`, ...input };
       matches.set(input.matchmakingKey, match);
       return match;
     }),
@@ -338,22 +326,6 @@ async function harness() {
     joins as any,
   );
 
-  /** Open a table from a first round between A (seat 0, starter) and B. */
-  const open = async () =>
-    (await service.open({
-      id: 'm1',
-      rulesVersion: KARTA_TABLE_V1,
-      gameId: 'karta',
-      gameModeId: MODE,
-      stakeAmountMinor: STAKE.toString(),
-      platformFeeBps: 500,
-      gameMode: { playerCount: 4 },
-      participants: [
-        { userId: 'A', seat: 0 },
-        { userId: 'B', seat: 1 },
-      ],
-    }))!;
-
   /** The round's match ended with [winner, loser]. */
   const roundEnds = (matchId: string, winnerOrder: string[], finishReason = 'SCORE') =>
     service.onRoundFinished({
@@ -370,6 +342,15 @@ async function harness() {
     } finally {
       clock.mockRestore();
     }
+  };
+
+  /** A room A made (50 ETB, 4 seats); B joined, A started it: round 1 (match m1) is A dealing to B. */
+  const open = async () => {
+    const room = await service.create('A', { stakeMinor: Number(STAKE), maxSeats: 4 });
+    await service.join('B', room.id);
+    await service.start('A');
+    await nextRound(room.id);
+    return (await service.mine('A'))!;
   };
 
   return {
@@ -416,7 +397,7 @@ describe('KartaTableService (real Redis)', () => {
     await expect(h.service.join('E', table.id)).rejects.toMatchObject({
       response: { code: 'TABLE_FULL' },
     });
-    expect(await h.service.openTables([MODE])).toEqual([]);
+    expect(await h.service.liveRooms('karta')).toEqual([]);
   });
 
   it('a player who cannot cover the stake cannot sit down', async () => {
@@ -440,6 +421,7 @@ describe('KartaTableService (real Redis)', () => {
       last: { winnerId: 'B', loserId: 'A', payoutMinor: '9500' },
     });
 
+    h.matchCreation.createSecuredMatch.mockClear(); // round 1 was created when the room started
     await Promise.all([h.nextRound(table.id), h.nextRound(table.id)]);
     expect(h.matchCreation.createSecuredMatch).toHaveBeenCalledTimes(1);
     expect(h.matchCreation.createSecuredMatch).toHaveBeenCalledWith(
@@ -493,40 +475,6 @@ describe('KartaTableService (real Redis)', () => {
     });
   });
 
-  it('the two players agree to raise the stake; it applies from the next round', async () => {
-    const table = await h.open();
-    await h.service.join('C', table.id);
-    await expect(h.service.proposeRaise('C', 10_000)).rejects.toMatchObject({
-      response: { code: 'TABLE_NOT_IN_ROUND' },
-    });
-    await expect(h.service.proposeStake('A', 5_000)).rejects.toMatchObject({
-      response: { code: 'TABLE_STAKE_INVALID' },
-    });
-    await expect(h.service.proposeStake('A', 7_050)).rejects.toMatchObject({
-      response: { code: 'TABLE_STAKE_INVALID' },
-    });
-    await h.service.proposeRaise('A', 10_000);
-    await expect(h.service.answerRaise('A', true)).rejects.toMatchObject({
-      response: { code: 'TABLE_NO_RAISE' },
-    });
-    expect(await h.service.answerRaise('B', true)).toMatchObject({
-      stakeMinor: '10000',
-      stakeChange: null,
-    });
-
-    await h.roundEnds('m1', ['A', 'B']);
-    await h.nextRound(table.id);
-    expect(h.matchCreation.createSecuredMatch).toHaveBeenCalledWith(
-      expect.objectContaining({ playerIds: ['A', 'C'], stakeAmountMinor: 10_000n }),
-    );
-  });
-
-  it('a declined raise keeps the stake', async () => {
-    await h.open();
-    await h.service.proposeRaise('B', 10_000);
-    expect(await h.service.answerRaise('A', false)).toMatchObject({ stakeMinor: '5000' });
-  });
-
   it('leaving: waiting players go at once; a player in the round resigns it and is not seated again', async () => {
     const table = await h.open();
     await h.service.join('C', table.id);
@@ -551,14 +499,6 @@ describe('KartaTableService (real Redis)', () => {
     expect(h.publisher.publishUser).toHaveBeenCalledWith('B', 'karta:table:closed', {
       tableId: table.id,
     });
-  });
-
-  it('"I\'m ready" at a table stake takes a free seat at an open table', async () => {
-    const table = await h.open();
-    h.contexts.set('E', { gameModeId: MODE, state: 'READY' });
-    expect(await h.service.seatReady('E')).toMatchObject({ id: table.id, queue: ['E'] });
-    h.contexts.set('C', { gameModeId: 'another-stake', state: 'READY' });
-    expect(await h.service.seatReady('C')).toBeNull();
   });
 
   it('only players seated at the table may watch its round', async () => {
@@ -646,36 +586,6 @@ describe('KartaTableService (real Redis)', () => {
       await h.roundEnds('m1', ['A', 'B']);
       return table.id;
     };
-
-    it('a lower stake asked between rounds holds the next round until the other agrees', async () => {
-      const tableId = await afterFirstRound();
-      await expect(h.service.proposeStake('B', 2000)).rejects.toMatchObject({
-        response: { code: 'TABLE_NOT_IN_ROUND' },
-      });
-      expect(await h.service.proposeStake('C', 2000)).toMatchObject({
-        stakeChange: { amountMinor: '2000', byUserId: 'C' },
-        holdUntil: expect.any(Number),
-      });
-      await h.nextRound(tableId); // 10 s later: still waiting for A
-      expect(await h.mine('A')).toMatchObject({ status: 'BETWEEN' });
-
-      expect(await h.service.answerStake('A', true)).toMatchObject({ stakeMinor: '2000' });
-      await h.nextRound(tableId);
-      expect(h.matchCreation.createSecuredMatch).toHaveBeenLastCalledWith(
-        expect.objectContaining({ playerIds: ['A', 'C'], stakeAmountMinor: 2000n }),
-      );
-    });
-
-    it('an unanswered change never stalls the table: the round starts at the old stake', async () => {
-      const tableId = await afterFirstRound();
-      await h.service.proposeStake('A', 20_000);
-      await h.nextRound(tableId, 25_000);
-      expect(await h.mine('A')).toMatchObject({
-        status: 'PLAYING',
-        stakeMinor: '5000',
-        stakeChange: null,
-      });
-    });
 
     it('an open side-stake offer holds the round; once matched it starts and the stakes join it', async () => {
       const tableId = await afterFirstRound();
@@ -832,8 +742,8 @@ describe('KartaTableService (real Redis)', () => {
         queue: ['A'],
       });
       expect(h.sideStakes.settleMatch).not.toHaveBeenCalled();
-      await expect(h.service.proposeStake('A', 1000)).rejects.toMatchObject({
-        response: { code: 'TABLE_NOT_IN_ROUND' },
+      await expect(h.service.callStake('A', 1000)).rejects.toMatchObject({
+        response: { code: 'TABLE_PRACTICE' },
       });
     });
 

@@ -683,7 +683,7 @@
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"gameCode\": \"LUDO\",\n  \"code\": \"LUDO_1V1_100\",\n  \"name\": \"Ludo 1v1 - 100 ETB\",\n  \"playerCount\": 2,\n  \"stakeAmountMinor\": \"10000\",\n  \"platformFeeBps\": 500,\n  \"turnDurationSeconds\": 30,\n  \"rulesVersion\": \"LUDO_CLASSIC_V1\",\n  \"enabled\": true\n}"
+                  "raw": "{\n  \"gameCode\": \"LUDO\",\n  \"code\": \"LUDO_1V1_100\",\n  \"name\": \"Ludo 1v1 - 100 ETB\",\n  \"playerCount\": 2,\n  \"stakeAmountMinor\": \"10000\",\n  \"platformFeeBps\": 500,\n  \"turnDurationSeconds\": 30,\n  \"rulesVersion\": \"LUDO_CLASSIC_V3\",\n  \"enabled\": true\n}"
                 },
                 "url": "{{baseUrl}}/admin/games/modes"
               },

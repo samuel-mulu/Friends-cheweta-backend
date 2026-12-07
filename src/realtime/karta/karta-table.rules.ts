@@ -1,18 +1,17 @@
 /**
- * Karta queue table: who sits where. Pure, so every rule is easy to test.
+ * Karta rooms: who sits where. Pure, so every rule is easy to test.
  *
- * A table seats a starter (deals), a receiver (calls the rank) and a queue of
- * players waiting their turn: at most `maxSeats` in all (2–4). Each round is
- * a 1v1 Karta match between the starter and the receiver that pays at once.
- * The round winner is the next starter; the loser goes to the back of the
- * queue; the first player in the queue is the next receiver.
+ * A room seats a starter (deals), a receiver (calls the rank) and a line of
+ * players waiting their turn, plus anyone sitting out: at most `maxSeats` in
+ * all (2–4). Each round is a 1v1 Karta match between the starter and the
+ * receiver that pays at once. The round winner is the next starter; the loser
+ * goes to the back of the line; the first in line is the next receiver.
  *
- *   A starts, B receives, queue C D.  B wins → B starts, C receives, queue D A.
- */
-/**
+ *   A starts, B receives, line C D.  B wins → B starts, C receives, line D A.
+ *
  * OPEN: made by a player, waiting for others (no round yet); its host starts
- * it. BETWEEN: the gap before the next round (stake changes and side stakes
- * are settled here). PLAYING: a round is in play.
+ * it. BETWEEN: the gap before the next round (stake calls and side stakes are
+ * decided here). PLAYING: a round is in play.
  */
 export type KartaTableStatus = 'OPEN' | 'PLAYING' | 'BETWEEN' | 'CLOSED';
 
@@ -44,7 +43,7 @@ export type KartaTable = {
   id: string;
   gameId: string;
   gameModeId: string;
-  /** Stake per round (minor units, as text); the two players may raise it. */
+  /** Stake per round (minor units, as text); a stake call changes it. */
   stakeMinor: string;
   platformFeeBps: number;
   maxSeats: number;
@@ -59,11 +58,6 @@ export type KartaTable = {
   status: KartaTableStatus;
   /** BETWEEN: when the next round starts (ms). */
   nextAt: number | null;
-  /**
-   * A new stake (up or down) one of the two players asked for, waiting for
-   * the other's answer; it applies from the next round.
-   */
-  stakeChange?: { amountMinor: string; byUserId: string } | null;
   /** Who made the room; only they can start it (passed on if they leave first). */
   hostId?: string;
   /** Free practice against bots: no stakes, no side stakes. */
@@ -105,7 +99,7 @@ export const seatedIds = (table: KartaTable): string[] => [
 export const freeSeats = (table: KartaTable): number =>
   table.status === 'CLOSED' ? 0 : table.maxSeats - seatedIds(table).length;
 
-/** The two players of the round in play (they alone may raise the stake). */
+/** One of the two players of the round in play. */
 export const inRound = (table: KartaTable, userId: string): boolean =>
   table.status === 'PLAYING' && (table.starterId === userId || table.receiverId === userId);
 
@@ -195,17 +189,6 @@ export function upcomingPair(table: KartaTable): { starterId: string; receiverId
   if (table.status !== 'BETWEEN' && table.status !== 'OPEN') return null;
   const receiverId = table.queue[0];
   return receiverId ? { starterId: table.starterId, receiverId } : null;
-}
-
-/**
- * Who may ask for a new stake: the two playing a round, or between rounds
- * the two who play next. Practice tables have no stake.
- */
-export function canProposeStake(table: KartaTable, userId: string): boolean {
-  if (table.practice) return false;
-  const pair = upcomingPair(table);
-  if (table.status !== 'PLAYING' && table.status !== 'BETWEEN') return false;
-  return Boolean(pair && (pair.starterId === userId || pair.receiverId === userId));
 }
 
 /** The host starts an open room once someone has joined them. */

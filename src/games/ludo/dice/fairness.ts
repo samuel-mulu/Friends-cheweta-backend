@@ -1,5 +1,4 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { LUDO_CLASSIC_V1 } from '../domain';
 
 const UINT32_SPACE = 0x1_0000_0000;
 const ACCEPT_LIMIT = Math.floor(UINT32_SPACE / 6) * 6;
@@ -52,6 +51,12 @@ export function combineParticipantEntropy(values: readonly string[]): string {
 }
 
 /**
+ * The fixed label every roll's HMAC starts with. It is part of every stored
+ * proof (all Ludo matches, whatever their rules), so it must never change.
+ */
+const DICE_PROOF_LABEL = 'LUDO_CLASSIC_V1';
+
+/**
  * Verifiable deterministic die derivation. Rejection sampling removes modulo
  * bias. The same revealed seed + public inputs always reproduce the same roll.
  */
@@ -65,7 +70,7 @@ export function deriveFairDice(input: FairDiceProofInput): number {
 
   for (let attempt = 0; ; attempt += 1) {
     const context = [
-      LUDO_CLASSIC_V1.version,
+      DICE_PROOF_LABEL,
       input.matchId,
       input.publicEntropy,
       String(input.rollIndex),

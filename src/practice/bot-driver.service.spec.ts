@@ -12,7 +12,7 @@ import { PRACTICE_BOTS } from './practice.constants';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function runtimeState(overrides: (s: LudoMatchRuntimeState) => void): LudoMatchRuntimeState {
-  const game = createInitialLudoState('m1', ['human', 'bot'], 'LUDO_CLASSIC_V2');
+  const game = createInitialLudoState('m1', ['human', 'bot'], 'LUDO_CLASSIC_V3');
   const state: LudoMatchRuntimeState = {
     game,
     startingRoll: { round: 1, candidatePlayerIds: ['human', 'bot'], rolls: {} },
@@ -64,7 +64,7 @@ describe('decideBotAction', () => {
       ['bot2', 'EASY' as const],
     ]);
     const threePlayers = (overrides: (s: LudoMatchRuntimeState) => void) => {
-      const game = createInitialLudoState('m1', ['human', 'bot', 'bot2'], 'LUDO_CLASSIC_V2');
+      const game = createInitialLudoState('m1', ['human', 'bot', 'bot2'], 'LUDO_CLASSIC_V3');
       const state: LudoMatchRuntimeState = {
         game,
         startingRoll: { round: 1, candidatePlayerIds: ['human', 'bot', 'bot2'], rolls: {} },
@@ -130,7 +130,7 @@ describe('BotDriverService (full practice game, real Redis runtime)', () => {
         id: 'm1',
         status: MatchStatus.READY as MatchStatus,
         entrySecuredAt: new Date(),
-        rulesVersion: 'LUDO_CLASSIC_V2',
+        rulesVersion: 'LUDO_CLASSIC_V3',
         tokensToWin: 4,
         game: { code: 'LUDO' },
         participants: [
@@ -234,7 +234,7 @@ describe('BotDriverService (full practice game, real Redis runtime)', () => {
         id: 'm3',
         status: MatchStatus.READY as MatchStatus,
         entrySecuredAt: new Date(),
-        rulesVersion: 'LUDO_CLASSIC_V2',
+        rulesVersion: 'LUDO_CLASSIC_V3',
         tokensToWin: 4,
         game: { code: 'LUDO' },
         participants: [

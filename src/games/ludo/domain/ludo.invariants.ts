@@ -7,7 +7,7 @@ import {
   isSafeGlobalSquare,
   toGlobalTrackIndex,
 } from './ludo.board';
-import { LUDO_CLASSIC_V1, isLudoRulesVersion, rulesFor } from './ludo.rules';
+import { LUDO_CLASSIC_V3, isLudoRulesVersion, rulesFor } from './ludo.rules';
 import { isValidTokensToWin } from './ludo.state';
 import { LudoGameState, LudoTokenState } from './ludo.types';
 
@@ -29,7 +29,7 @@ export function assertValidLudoState(state: LudoGameState): void {
   for (const player of state.players) {
     if (userIds.has(player.userId)) throw new Error('Duplicate player.');
     if (colors.has(player.color)) throw new Error('Duplicate player color.');
-    if (player.tokens.length !== LUDO_CLASSIC_V1.tokensPerPlayer)
+    if (player.tokens.length !== LUDO_CLASSIC_V3.tokensPerPlayer)
       throw new Error('Invalid token count.');
     userIds.add(player.userId);
     colors.add(player.color);
@@ -70,7 +70,7 @@ export function assertValidLudoState(state: LudoGameState): void {
     if (captureEnabled && !isSafeGlobalSquare(square)) {
       throw new Error(`Opposing tokens cannot coexist on non-safe square ${square}.`);
     }
-    if ([...owners.values()].some((count) => count >= LUDO_CLASSIC_V1.blockadeMinTokens)) {
+    if ([...owners.values()].some((count) => count >= LUDO_CLASSIC_V3.blockadeMinTokens)) {
       throw new Error(`Opponent cannot coexist with a blockade on square ${square}.`);
     }
   }
@@ -84,7 +84,7 @@ export function assertValidLudoState(state: LudoGameState): void {
   ) {
     throw new Error('Invalid dice value.');
   }
-  if (state.consecutiveSixes < 0 || state.consecutiveSixes >= LUDO_CLASSIC_V1.maxConsecutiveSixes) {
+  if (state.consecutiveSixes < 0 || state.consecutiveSixes >= LUDO_CLASSIC_V3.maxConsecutiveSixes) {
     throw new Error('Invalid consecutive six count.');
   }
   for (const tokenId of state.legalTokenIds) {

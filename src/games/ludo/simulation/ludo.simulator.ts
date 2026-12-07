@@ -66,7 +66,7 @@ export function simulateLudoMatch(options: {
   tokensToWin?: number;
   ruleset?: LudoRulesetId;
 }): LudoSimulationResult {
-  const rulesVersion = options.rulesVersion ?? 'LUDO_CLASSIC_V1';
+  const rulesVersion = options.rulesVersion ?? 'LUDO_CLASSIC_V3';
   const tokensToWin = options.tokensToWin ?? 4;
   const recordingDice = new RecordingDiceProvider(
     options.dice ?? new SeededDiceProvider(options.seed ?? options.matchId),

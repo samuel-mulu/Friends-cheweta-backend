@@ -11,7 +11,6 @@ import {
 import { randomUUID } from 'node:crypto';
 import { COMMITTED_MATCH_STATUSES } from '../../common/match-status';
 import { KARTA_TABLE_V1, KartaMatchRuntimeState } from '../../games/karta';
-import { isKartaTable } from '../../gaming/player-counts';
 import { MatchStatus } from '../../generated/prisma/enums';
 import { LobbyService } from '../../lobby/lobby.service';
 import { CUSTOM_STAKE_MAX_MINOR, CUSTOM_STAKE_MIN_MINOR } from '../../lobby/lobby.types';
@@ -33,7 +32,6 @@ import {
   KartaTable,
   afterRound,
   callDue,
-  canProposeStake,
   canStart,
   cannotCall,
   freeSeats,
@@ -94,11 +92,9 @@ type MatchSummary = {
 } & Record<string, unknown>;
 
 /** What players and the lobby see of a table. */
-export type KartaTableView = Omit<KartaTable, 'leaving' | 'botIds'> & {
+export type KartaTableView = Omit<KartaTable, 'leaving' | 'botIds' | 'callRounds'> & {
   players: Array<{ userId: string; fullName: string }>;
   freeSeats: number;
-  /** Older apps read the stake proposal under its first name. */
-  raise: { amountMinor: string; byUserId: string } | null;
 };
 
 /**
@@ -159,10 +155,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     return () => this.practiceRoundListeners.delete(listener);
   }
 
-  isTableMatch(match: Record<string, unknown>): boolean {
-    return typeof match.rulesVersion === 'string' && isKartaTable(match.rulesVersion);
-  }
-
   /** A player makes a room: they host it, deal its first round, and wait for others. */
   async create(
     userId: string,
@@ -190,7 +182,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       matchId: null,
       status: 'OPEN',
       nextAt: null,
-      stakeChange: null,
       hostId: userId,
       practice: false,
       holdUntil: null,
@@ -227,7 +218,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       matchId: null,
       status: 'BETWEEN',
       nextAt: Date.now() + PRACTICE_PAUSE_MS,
-      stakeChange: null,
       hostId: userId,
       practice: true,
       botIds: [...botIds],
@@ -266,44 +256,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** The first round started from the lobby (a 1v1 pairing at a table stake): open its table. */
-  async open(summary: { id: string } & Record<string, unknown>): Promise<KartaTable | null> {
-    const match = summary as MatchSummary;
-    if (!this.isTableMatch(match)) return null;
-    const existing = await this.redis.raw().get(this.matchKey(match.id));
-    if (existing) return this.get(existing);
-    const seats = [...(match.participants ?? [])].sort((a, b) => a.seat - b.seat);
-    if (seats.length !== 2 || !match.gameModeId || !match.gameId) return null;
-
-    const table: KartaTable = {
-      id: randomUUID(),
-      gameId: match.gameId,
-      gameModeId: match.gameModeId,
-      stakeMinor: String(match.stakeAmountMinor ?? '0'),
-      platformFeeBps: match.platformFeeBps ?? 0,
-      maxSeats: Math.min(4, Math.max(2, Number(match.gameMode?.playerCount ?? 4))),
-      starterId: seats[0].userId, // seat 0 deals the first round
-      receiverId: seats[1].userId,
-      queue: [],
-      round: 1,
-      matchId: match.id,
-      status: 'PLAYING',
-      nextAt: null,
-      stakeChange: null,
-      hostId: seats[0].userId,
-      practice: false,
-      holdUntil: null,
-      last: null,
-      leaving: [],
-      createdAt: new Date().toISOString(),
-    };
-    await this.save(table);
-    await this.redis.raw().set(this.matchKey(match.id), table.id, { EX: TABLE_TTL_SECONDS });
-    this.logger.log(`table_opened table=${table.id} match=${match.id}`);
-    await this.broadcast(table);
-    return table;
-  }
-
   /** The table the player sits at (recovery after a restart or reconnect). */
   async mine(userId: string): Promise<KartaTableView | null> {
     const tableId = await this.redis.raw().get(this.userKey(userId));
@@ -321,14 +273,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     if (!tableId) return false;
     const table = await this.get(tableId);
     return Boolean(table && seatedIds(table).includes(userId));
-  }
-
-  /** Tables of these stakes with a free seat (the older, stake-by-stake lobby). */
-  async openTables(gameModeIds: string[]): Promise<KartaTableView[]> {
-    const views: KartaTableView[] = [];
-    for (const gameModeId of gameModeIds)
-      views.push(...(await this.listOpen(this.openKey(gameModeId))));
-    return views;
   }
 
   /** Every live room of the game with a free seat (open or playing), oldest first. */
@@ -357,24 +301,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       await this.broadcast(next);
       return this.view(next);
     });
-  }
-
-  /**
-   * "I'm ready" at a table stake: sit at the longest-open table with a free
-   * seat. Null when there is none (the normal 1v1 pairing then opens one).
-   */
-  async seatReady(userId: string): Promise<KartaTableView | null> {
-    const context = await this.lobby.getContext(userId);
-    if (!context || context.state !== 'READY') return null;
-    const ids = await this.redis.raw().zRange(this.openKey(context.gameModeId), 0, 19);
-    for (const id of ids) {
-      try {
-        return await this.join(userId, id);
-      } catch {
-        continue; // full or closed meanwhile, or I can't cover its (raised) stake
-      }
-    }
-    return null;
   }
 
   /**
@@ -410,83 +336,14 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       }
       const next =
         table.status === 'OPEN' ? leaveOpenRoom(table, userId) : withoutPlayer(table, userId);
-      const proposal = next.stakeChange;
-      const cleared =
-        proposal && !canProposeStake(next, proposal.byUserId)
-          ? { ...next, stakeChange: null }
-          : next;
       await this.redis.raw().del(this.userKey(userId));
-      await this.save(cleared);
-      await this.broadcast(cleared);
-      if (cleared.status === 'CLOSED') await this.close(cleared);
+      await this.save(next);
+      await this.broadcast(next);
+      if (next.status === 'CLOSED') await this.close(next);
     });
     // Outside the lock: the round's end comes back through onRoundFinished.
     const ending = resign as { matchId: string; userId: string } | null;
     if (ending) await this.turnTimer.forfeitAbsent(ending.matchId, ending.userId);
-  }
-
-  /**
-   * One of the two players (of the round in play, or of the next one) asks
-   * for a new stake, up or down; it applies from the next round once the
-   * other agrees. Between rounds, the next round waits for the answer.
-   */
-  async proposeStake(userId: string, amountMinor: number): Promise<KartaTableView> {
-    const tableId = await this.requireSeat(userId);
-    return this.locked(tableId, async () => {
-      const table = await this.require(tableId);
-      if (!canProposeStake(table, userId))
-        throw new ForbiddenException({
-          code: 'TABLE_NOT_IN_ROUND',
-          message: 'Only the two players of the round can change the stake.',
-        });
-      const amount = this.validStake(amountMinor, 'TABLE_STAKE_INVALID');
-      if (amount === BigInt(table.stakeMinor))
-        throw new BadRequestException({
-          code: 'TABLE_STAKE_INVALID',
-          message: 'That is already the stake.',
-        });
-      await this.assertBalance(userId, amount);
-      const next = this.held({
-        ...table,
-        stakeChange: { amountMinor: amount.toString(), byUserId: userId },
-      });
-      await this.save(next);
-      await this.broadcast(next);
-      return this.view(next);
-    });
-  }
-
-  /** The other player answers; yes = the new stake applies from the next round. */
-  async answerStake(userId: string, accept: boolean): Promise<KartaTableView> {
-    const tableId = await this.requireSeat(userId);
-    return this.locked(tableId, async () => {
-      const table = await this.require(tableId);
-      const proposal = table.stakeChange;
-      if (!proposal || proposal.byUserId === userId || !canProposeStake(table, userId))
-        throw new ConflictException({ code: 'TABLE_NO_RAISE', message: 'Nothing to answer.' });
-      if (accept) await this.assertBalance(userId, BigInt(proposal.amountMinor));
-      const answered: KartaTable = {
-        ...table,
-        stakeMinor: accept ? proposal.amountMinor : table.stakeMinor,
-        stakeChange: null,
-      };
-      const next = await this.resumeIfAnswered(answered);
-      await this.save(next);
-      this.logger.log(
-        `table_stake_${accept ? 'changed' : 'kept'} table=${table.id} stake=${next.stakeMinor}`,
-      );
-      await this.broadcast(next);
-      return this.view(next);
-    });
-  }
-
-  /** Older apps: raising is a stake change. */
-  proposeRaise(userId: string, amountMinor: number): Promise<KartaTableView> {
-    return this.proposeStake(userId, amountMinor);
-  }
-
-  answerRaise(userId: string, accept: boolean): Promise<KartaTableView> {
-    return this.answerStake(userId, accept);
   }
 
   /**
@@ -821,7 +678,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         matchId: match.id,
         status: 'PLAYING',
         nextAt: null,
-        stakeChange: null, // an unanswered change is declined by the start
         bench,
         lastCall: null,
         holdUntil: null,
@@ -887,7 +743,7 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async pending(table: KartaTable): Promise<boolean> {
-    if (table.stakeChange || table.call) return true;
+    if (table.call) return true;
     return !table.practice && this.sideStakes.hasOpenOffers(table.id, stakeRound(table));
   }
 
@@ -923,7 +779,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       .raw()
       .multi()
       .set(this.tableKey(table.id), JSON.stringify(closed), { EX: 300 })
-      .zRem(this.openKey(table.gameModeId), table.id)
       .zRem(this.openGameKey(table.gameId), table.id)
       .zRem(this.betweenKey(), table.id)
       .zRem(this.playingKey(), table.id)
@@ -1094,16 +949,14 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       where: { id: { in: ids } },
       select: { id: true, fullName: true },
     });
-    const { leaving: _leaving, botIds: _bots, ...rest } = table;
+    const { leaving: _leaving, botIds: _bots, callRounds: _calls, ...rest } = table;
     void _leaving;
     void _bots;
-    const stakeChange = table.stakeChange ?? null;
+    void _calls;
     return {
       ...rest,
       hostId: table.hostId ?? table.starterId,
       practice: Boolean(table.practice),
-      stakeChange,
-      raise: stakeChange,
       holdUntil: table.holdUntil ?? null,
       call: table.call ?? null,
       lastCall: table.lastCall ?? null,
@@ -1146,13 +999,8 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         tx.set(this.userKey(userId), table.id, { EX: TABLE_TTL_SECONDS });
     const listed = !table.practice && freeSeats(table) > 0;
     const score = Date.parse(table.createdAt);
-    if (listed) {
-      tx.zAdd(this.openKey(table.gameModeId), [{ score, value: table.id }]);
-      tx.zAdd(this.openGameKey(table.gameId), [{ score, value: table.id }]);
-    } else {
-      tx.zRem(this.openKey(table.gameModeId), table.id);
-      tx.zRem(this.openGameKey(table.gameId), table.id);
-    }
+    if (listed) tx.zAdd(this.openGameKey(table.gameId), [{ score, value: table.id }]);
+    else tx.zRem(this.openGameKey(table.gameId), table.id);
     if (table.status === 'PLAYING')
       tx.zAdd(this.playingKey(), [{ score: Date.now(), value: table.id }]);
     else tx.zRem(this.playingKey(), table.id);
@@ -1192,9 +1040,6 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
   }
   private matchKey(matchId: string): string {
     return this.redis.key('karta-table', 'match', matchId);
-  }
-  private openKey(gameModeId: string): string {
-    return this.redis.key('karta-table', 'open', gameModeId);
   }
   private openGameKey(gameId: string): string {
     return this.redis.key('karta-table', 'open-game', gameId);

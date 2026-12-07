@@ -1,9 +1,14 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { GameMode } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateGameModeDto } from './dto/create-game-mode.dto';
 import { UpdateGameModeDto } from './dto/update-game-mode.dto';
-import { isRetiredRules, PLAYER_COUNTS, RETIRED_RULES, supportsPlayerCount } from './player-counts';
+import { ALL_STAKE_RULES, isStakeRules, STAKE_PLAYER_COUNTS, STAKE_RULES } from './player-counts';
 import { resolveVoice, VoiceSettings } from './voice-settings';
 import {
   LUDO_MOTION_FIELDS,
@@ -42,7 +47,10 @@ export class GamingService {
     const extra = Object.keys(update).filter((key) => key !== 'enabled' && key !== 'rooms');
     const bad = Object.values(update).some((value) => typeof value !== 'boolean');
     if (extra.length > 0 || bad) {
-      throw new BadRequestException({ code: 'VOICE_SETTINGS_INVALID', message: 'Send enabled and/or rooms as true or false.' });
+      throw new BadRequestException({
+        code: 'VOICE_SETTINGS_INVALID',
+        message: 'Send enabled and/or rooms as true or false.',
+      });
     }
     const game = await this.prisma.game.findUnique({
       where: { code: gameCode.toUpperCase() },
@@ -51,7 +59,10 @@ export class GamingService {
     if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Game not found.' });
     const settings = this.settingsOf(game.settings);
     const voice = { ...resolveVoice(settings.voice), ...(update as Partial<VoiceSettings>) };
-    await this.prisma.game.update({ where: { id: game.id }, data: { settings: { ...settings, voice } } });
+    await this.prisma.game.update({
+      where: { id: game.id },
+      data: { settings: { ...settings, voice } },
+    });
     return this.voiceSettings();
   }
 
@@ -63,7 +74,10 @@ export class GamingService {
 
   /** Ludo animation timings: the admin's values on top of the recommended ones. */
   async ludoMotion(): Promise<LudoMotionValues> {
-    const game = await this.prisma.game.findUnique({ where: { code: 'LUDO' }, select: { settings: true } });
+    const game = await this.prisma.game.findUnique({
+      where: { code: 'LUDO' },
+      select: { settings: true },
+    });
     return resolveLudoMotion(this.settingsOf(game?.settings).ludoMotion);
   }
 
@@ -78,16 +92,27 @@ export class GamingService {
     if (problems.length > 0) {
       throw new BadRequestException({ code: 'LUDO_MOTION_INVALID', message: problems.join(' ') });
     }
-    const game = await this.prisma.game.findUnique({ where: { code: 'LUDO' }, select: { id: true, settings: true } });
+    const game = await this.prisma.game.findUnique({
+      where: { code: 'LUDO' },
+      select: { id: true, settings: true },
+    });
     if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Game not found.' });
     const settings = this.settingsOf(game.settings);
-    const ludoMotion = { ...resolveLudoMotion(settings.ludoMotion), ...(update as LudoMotionValues) };
-    await this.prisma.game.update({ where: { id: game.id }, data: { settings: { ...settings, ludoMotion } } });
+    const ludoMotion = {
+      ...resolveLudoMotion(settings.ludoMotion),
+      ...(update as LudoMotionValues),
+    };
+    await this.prisma.game.update({
+      where: { id: game.id },
+      data: { settings: { ...settings, ludoMotion } },
+    });
     return { fields: LUDO_MOTION_FIELDS, values: ludoMotion };
   }
 
   private settingsOf(raw: unknown): Record<string, unknown> {
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
   }
 
   async listAdminGames() {
@@ -121,7 +146,7 @@ export class GamingService {
         gameId: game.id,
         enabled: true,
         custom: false,
-        rulesVersion: { notIn: [...RETIRED_RULES] },
+        rulesVersion: { in: [...ALL_STAKE_RULES] },
       },
       orderBy: [{ stakeAmountMinor: 'asc' }, { playerCount: 'asc' }],
     });
@@ -131,16 +156,16 @@ export class GamingService {
   async createMode(dto: CreateGameModeDto) {
     const game = await this.prisma.game.findUnique({ where: { code: dto.gameCode.toUpperCase() } });
     if (!game) throw new NotFoundException({ code: 'GAME_NOT_FOUND', message: 'Game not found.' });
-    if (isRetiredRules(dto.rulesVersion.trim())) {
+    if (!isStakeRules(game.code, dto.rulesVersion.trim())) {
       throw new ConflictException({
-        code: 'GAME_MODE_RULES_RETIRED',
-        message: 'This rules version is retired. Use the latest one.',
+        code: 'GAME_MODE_RULES_UNSUPPORTED',
+        message: `Pick one of ${game.name}'s types: ${(STAKE_RULES[game.code] ?? []).join(', ')}.`,
       });
     }
-    if (!supportsPlayerCount(game.code, dto.playerCount)) {
+    if (!(STAKE_PLAYER_COUNTS[game.code] ?? [2]).includes(dto.playerCount)) {
       throw new ConflictException({
         code: 'GAME_MODE_PLAYER_COUNT_NOT_SUPPORTED',
-        message: `${game.name} supports ${(PLAYER_COUNTS[game.code] ?? [2]).join(', ')} players.`,
+        message: `${game.name} stakes are for ${(STAKE_PLAYER_COUNTS[game.code] ?? [2]).join(', ')} players.`,
       });
     }
 

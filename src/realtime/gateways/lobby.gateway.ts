@@ -24,7 +24,6 @@ import {
 } from '../../lobby/dto/lobby.dto';
 import { LobbyRooms } from '../../lobby/lobby-rooms';
 import { LobbyService } from '../../lobby/lobby.service';
-import { isKartaTable } from '../../gaming/player-counts';
 import { KartaTableService } from '../karta/karta-table.service';
 import { LobbyMatchmakingService } from '../lobby-matchmaking.service';
 import { RealtimePublisherService } from '../realtime-publisher.service';
@@ -103,14 +102,8 @@ export class LobbyGateway {
         .flat()
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         .slice(-50);
-      // Karta tables with a free seat (join mid-game).
-      const tableStakes = result.snapshot.stakes
-        .filter((stake) => isKartaTable(stake.rulesVersion))
-        .map((stake) => stake.id);
-      const byStake = tableStakes.length ? await this.tables.openTables(tableStakes) : [];
-      // Player-made rooms: every live room of the game, whatever stake I picked.
-      const rooms = dto.gameCode === 'KARTA' ? await this.tables.liveRooms(result.gameId) : [];
-      const tables = [...rooms, ...byStake.filter((t) => !rooms.some((r) => r.id === t.id))];
+      // Karta rooms: every live room of the game with a free seat, whatever stake I picked.
+      const tables = dto.gameCode === 'KARTA' ? await this.tables.liveRooms(result.gameId) : [];
       return {
         ok: true,
         commandId: dto.commandId,

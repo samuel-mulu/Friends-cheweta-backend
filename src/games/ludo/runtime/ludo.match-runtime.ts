@@ -1,6 +1,6 @@
 import { DiceProvider } from '../dice';
 import {
-  LUDO_CLASSIC_V1,
+  LUDO_CLASSIC_V3,
   LudoGameState,
   LudoRulesVersion,
   rulesFor,
@@ -97,7 +97,7 @@ export class LudoMatchRuntime {
     playerIds: string[],
     private readonly dice: DiceProvider,
     private readonly engine = new LudoEngine(),
-    rulesVersion: LudoRulesVersion = LUDO_CLASSIC_V1.version,
+    rulesVersion: LudoRulesVersion = LUDO_CLASSIC_V3.version,
     options: LudoMatchOptions = {},
   ) {
     const game = createInitialLudoState(matchId, playerIds, rulesVersion, options);

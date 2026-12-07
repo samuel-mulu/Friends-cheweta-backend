@@ -61,32 +61,23 @@ const move = (runtime: LudoMatchRuntime, tokenId: string, version: number) =>
 const types = (events: Array<{ type: LudoRuntimeEventType }>) => events.map((e) => e.type);
 
 describe('rules registry', () => {
-  it('V2 = V1 board with popular extra-roll and auto-move rules', () => {
-    expect(rulesFor('LUDO_CLASSIC_V2')).toMatchObject({
-      captureGrantsExtraRoll: true,
-      finishGrantsExtraRoll: true,
-      autoMoveSingleLegal: true,
-    });
-    expect(rulesFor('LUDO_CLASSIC_V1')).toMatchObject({
-      captureGrantsExtraRoll: false,
-      finishGrantsExtraRoll: false,
-      autoMoveSingleLegal: false,
-    });
-    expect(() => rulesFor('NOPE')).toThrow();
-  });
-
-  it('V3 = V2 rules on the standard 51-square lap', () => {
+  it('classic Ludo: extra rolls for a capture and a token home, a lone move is played, 51-square lap', () => {
     expect(rulesFor('LUDO_CLASSIC_V3')).toMatchObject({
       captureGrantsExtraRoll: true,
       finishGrantsExtraRoll: true,
       autoMoveSingleLegal: true,
       board: { trackLength: 52, lapSquares: 51, homeColumnLength: 5 },
     });
-    expect(rulesFor('LUDO_CLASSIC_V2').board.lapSquares).toBe(52);
+  });
+
+  it('removed and unknown versions are refused', () => {
+    expect(() => rulesFor('LUDO_CLASSIC_V1')).toThrow();
+    expect(() => rulesFor('LUDO_CLASSIC_V2')).toThrow();
+    expect(() => rulesFor('NOPE')).toThrow();
   });
 });
 
-describe('V3 plays the popular rules on the standard board', () => {
+describe('classic rules (V3) on the standard board', () => {
   it('a token at the door (50) turns into the home column with a 1', () => {
     // RED-2 at 20 keeps a second legal move so nothing is auto-played.
     const runtime = setup('LUDO_CLASSIC_V3', [50, 20], [], [1]);
@@ -127,11 +118,11 @@ describe('V3 plays the popular rules on the standard board', () => {
   });
 });
 
-describe('popular rules (V2)', () => {
+describe('classic rules (V3): extra rolls and auto-move', () => {
   // RED-1 at 10 captures YELLOW at global 12 (yellow progress 38) with a 2.
   // RED-2 at 20 keeps a second legal move so nothing is auto-played.
   it('a capture earns an extra roll', () => {
-    const runtime = setup('LUDO_CLASSIC_V2', [10, 20], [38], [2]);
+    const runtime = setup('LUDO_CLASSIC_V3', [10, 20], [38], [2]);
     roll(runtime, 0);
     const result = move(runtime, 'RED-1', 1);
     expect(types(result.events)).toEqual(
@@ -144,21 +135,8 @@ describe('popular rules (V2)', () => {
     expect(runtime.getState().game.turnPhase).toBe(LudoTurnPhase.WAITING_FOR_ROLL);
   });
 
-  it('bringing a token home earns an extra roll', () => {
-    const runtime = setup('LUDO_CLASSIC_V2', [55, 20], [], [2]);
-    roll(runtime, 0);
-    const result = move(runtime, 'RED-1', 1);
-    expect(types(result.events)).toEqual(
-      expect.arrayContaining([
-        LudoRuntimeEventType.TOKEN_FINISHED,
-        LudoRuntimeEventType.EXTRA_ROLL_GRANTED,
-      ]),
-    );
-    expect(runtime.getState().game.currentPlayerId).toBe('p1');
-  });
-
   it('a single legal move is played automatically in the same command', () => {
-    const runtime = setup('LUDO_CLASSIC_V2', [20], [], [3]);
+    const runtime = setup('LUDO_CLASSIC_V3', [20], [], [3]);
     const result = roll(runtime, 0);
     expect(types(result.events)).not.toContain(LudoRuntimeEventType.LEGAL_MOVES_READY);
     expect(types(result.events)).toEqual(
@@ -177,7 +155,7 @@ describe('popular rules (V2)', () => {
 
   it('with several choices, LEGAL_MOVES_READY carries a landing preview', () => {
     // RED-1 6 -> 8 (safe star), RED-2 10 -> 12 (captures yellow at global 12).
-    const runtime = setup('LUDO_CLASSIC_V2', [6, 10], [38], [2]);
+    const runtime = setup('LUDO_CLASSIC_V3', [6, 10], [38], [2]);
     const ready = roll(runtime, 0).events.find(
       (e) => e.type === LudoRuntimeEventType.LEGAL_MOVES_READY,
     );
@@ -187,18 +165,5 @@ describe('popular rules (V2)', () => {
         { tokenId: 'RED-2', toProgress: 12, captures: ['YELLOW-1'], safe: false },
       ]),
     );
-  });
-});
-
-describe('classic rules (V1) are unchanged', () => {
-  it('a capture passes the turn and a single move still waits for the player', () => {
-    const capture = setup('LUDO_CLASSIC_V1', [10, 20], [38], [2]);
-    roll(capture, 0);
-    move(capture, 'RED-1', 1);
-    expect(capture.getState().game.currentPlayerId).toBe('p2');
-
-    const single = setup('LUDO_CLASSIC_V1', [20], [], [3]);
-    expect(types(roll(single, 0).events)).toContain(LudoRuntimeEventType.LEGAL_MOVES_READY);
-    expect(single.getState().game.turnPhase).toBe(LudoTurnPhase.WAITING_FOR_MOVE);
   });
 });

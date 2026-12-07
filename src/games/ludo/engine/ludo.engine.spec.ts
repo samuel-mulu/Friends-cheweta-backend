@@ -137,22 +137,7 @@ describe('LudoEngine B7', () => {
     expect(next.players[0].tokens[0].state).toBe(LudoTokenState.HOME_PATH);
   });
 
-  it('V2 (legacy, stored matches): still walks one square past the door before turning in', () => {
-    const state = state2('LUDO_CLASSIC_V2');
-    state.players[0].tokens[0].state = LudoTokenState.ACTIVE;
-    state.players[0].tokens[0].progress = 50;
-
-    const one = engine.getLegalMoves(state, 'red-user', 1).find((m) => m.tokenId === 'RED-1');
-    expect(one?.toProgress).toBe(51);
-    expect(one?.toState).toBe(LudoTokenState.ACTIVE);
-    expect(one?.destinationGlobalSquare).toBe(51);
-
-    const { state: next } = engine.move(state, 'red-user', 'RED-1', 3);
-    expect(next.players[0].tokens[0].progress).toBe(53);
-    expect(next.players[0].tokens[0].state).toBe(LudoTokenState.HOME_PATH);
-  });
-
-  it.each(['LUDO_CLASSIC_V2', 'LUDO_CLASSIC_V3'] as const)(
+  it.each(['LUDO_CLASSIC_V3', 'LUDO_NO_CAPTURE_V1', 'LUDO_MISSED_CAPTURE_V1'] as const)(
     '%s: requires an exact roll to finish',
     (version) => {
       const board = boardFor(version);

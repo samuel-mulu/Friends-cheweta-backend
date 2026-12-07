@@ -1,3 +1,4 @@
+import { ALL_STAKE_RULES } from '../gaming/player-counts';
 import { UserStatus } from '../generated/prisma/enums';
 import { createTestRedis } from '../test-utils/redis-test.util';
 import { LobbyRooms } from './lobby-rooms';
@@ -249,7 +250,7 @@ describe('LobbyService game lobby (every stake of a game)', () => {
           include: {
             modes: expect.objectContaining({
               where: expect.objectContaining({
-                rulesVersion: { notIn: ['LUDO_CLASSIC_V1', 'LUDO_CLASSIC_V2'] },
+                rulesVersion: { in: [...ALL_STAKE_RULES] },
               }),
             }),
           },

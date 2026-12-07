@@ -9,7 +9,7 @@ import { HeuristicBot } from './heuristic.bot';
 
 /** RED = p1 (start 0), YELLOW = p2 (start 26). */
 function state(red: number[], yellow: number[]) {
-  const game = createInitialLudoState('m', ['p1', 'p2'], 'LUDO_CLASSIC_V2');
+  const game = createInitialLudoState('m', ['p1', 'p2'], 'LUDO_CLASSIC_V3');
   game.phase = LudoMatchPhase.PLAYING;
   game.turnPhase = LudoTurnPhase.WAITING_FOR_MOVE;
   game.currentPlayerId = 'p1';
@@ -20,9 +20,9 @@ function state(red: number[], yellow: number[]) {
       t.state =
         p < 0
           ? LudoTokenState.BASE
-          : p >= 57
+          : p >= 56
             ? LudoTokenState.FINISHED
-            : p >= 52
+            : p >= 51
               ? LudoTokenState.HOME_PATH
               : LudoTokenState.ACTIVE;
     });
@@ -47,6 +47,6 @@ describe('HeuristicBot (Hard practice)', () => {
   });
 
   it('brings a token home when it can', () => {
-    expect(choose(state([54, 20], []), 3)).toBe('RED-1');
+    expect(choose(state([53, 20], []), 3)).toBe('RED-1');
   });
 });

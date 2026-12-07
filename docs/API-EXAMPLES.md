@@ -134,7 +134,7 @@ Content-Type: application/json
   "stakeAmountMinor": "10000",
   "platformFeeBps": 1000,
   "turnDurationSeconds": 30,
-  "rulesVersion": "LUDO_CLASSIC_V1",
+  "rulesVersion": "LUDO_CLASSIC_V3",
   "enabled": true
 }
 ```

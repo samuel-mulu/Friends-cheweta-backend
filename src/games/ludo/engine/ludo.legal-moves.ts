@@ -1,6 +1,6 @@
 import {
   LUDO_BASE_PROGRESS,
-  LUDO_CLASSIC_V1,
+  LUDO_CLASSIC_V3,
   LudoBoardSpec,
   boardOf,
   isCommonTrackProgress,
@@ -19,7 +19,7 @@ import {
 } from './ludo.position';
 
 function assertDice(diceValue: number): void {
-  if (!Number.isInteger(diceValue) || diceValue < 1 || diceValue > LUDO_CLASSIC_V1.dieSides) {
+  if (!Number.isInteger(diceValue) || diceValue < 1 || diceValue > LUDO_CLASSIC_V3.dieSides) {
     throw new RangeError('Dice value must be an integer from 1 to 6.');
   }
 }
@@ -55,7 +55,7 @@ function wouldCreateBlockadeWithOpponent(
   const opponents = getOpponentTokensOnGlobalSquare(state, ownerId, globalSquare);
   if (opponents.length === 0) return false;
   const ownTokens = getPlayerTokensOnGlobalSquare(state, ownerId, globalSquare);
-  return ownTokens.length + 1 >= LUDO_CLASSIC_V1.blockadeMinTokens;
+  return ownTokens.length + 1 >= LUDO_CLASSIC_V3.blockadeMinTokens;
 }
 
 function isBlockedByOpponent(
@@ -79,7 +79,7 @@ function buildDeployMove(
   diceValue: number,
 ): LudoLegalMove | null {
   if (token.state !== LudoTokenState.BASE) return null;
-  if (LUDO_CLASSIC_V1.requireSixToDeploy && diceValue !== 6) return null;
+  if (LUDO_CLASSIC_V3.requireSixToDeploy && diceValue !== 6) return null;
 
   const destination = toGlobalTrackIndex(board, token.color, 0);
   const blockadeSquares = getOpponentBlockadeSquares(state, token.ownerId);

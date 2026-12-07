@@ -11,7 +11,7 @@ import { COMMITTED_MATCH_STATUSES, RECOVERABLE_MATCH_STATUSES } from '../common/
 import { UserStatus } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { isAutoTable, isRoomSize, RETIRED_RULES } from '../gaming/player-counts';
+import { ALL_STAKE_RULES, isAutoTable, isRoomSize } from '../gaming/player-counts';
 import { playersChooseColors, toColorWish } from '../games/ludo/domain/ludo.colors';
 import { LobbyRooms } from './lobby-rooms';
 import { ludoRulesetFor, ludoYardTriesOf } from '../realtime/ludo/ludo-ruleset.config';
@@ -226,7 +226,7 @@ export class LobbyService {
       where: { code: gameCode },
       include: {
         modes: {
-          where: { enabled: true, custom: false, rulesVersion: { notIn: [...RETIRED_RULES] } },
+          where: { enabled: true, custom: false, rulesVersion: { in: [...ALL_STAKE_RULES] } },
           orderBy: { stakeAmountMinor: 'asc' },
         },
       },
@@ -253,7 +253,7 @@ export class LobbyService {
             gameId: game.id,
             enabled: true,
             custom: true,
-            rulesVersion: { notIn: [...RETIRED_RULES] },
+            rulesVersion: { in: [...ALL_STAKE_RULES] },
           },
         })
       : [];

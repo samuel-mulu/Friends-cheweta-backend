@@ -418,11 +418,11 @@ export class ChallengeService {
     }
     const opponentId = playerIds.find((id) => id !== userId)!;
     const mode = await this.lobby.assertCanPlay(playerIds, match.gameModeId);
-    // A Karta table carries on round after round by itself.
+    // A Karta room carries on round after round by itself.
     if (isKartaTable(mode.rulesVersion)) {
       throw new ConflictException({
         code: 'REMATCH_NOT_AVAILABLE',
-        message: 'Tables start again from the lobby.',
+        message: 'Rooms start again from the lobby.',
       });
     }
 

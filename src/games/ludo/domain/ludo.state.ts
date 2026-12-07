@@ -1,7 +1,7 @@
 import { LUDO_BASE_PROGRESS } from './ludo.board';
 import { LUDO_COLORS, colorWishesFit, isLudoColor } from './ludo.colors';
 import { LudoRulesetId } from './ludo.ruleset';
-import { LUDO_CLASSIC_V1, LudoRulesVersion } from './ludo.rules';
+import { LUDO_CLASSIC_V3, LudoRulesVersion } from './ludo.rules';
 import {
   LudoColor,
   LudoGameState,
@@ -31,14 +31,14 @@ export function isAllInYard(player: Pick<LudoPlayerState, 'tokens'>): boolean {
 
 /** Tokens needed to finish; old states without the field need all four. */
 export function tokensToWinOf(state: Pick<LudoGameState, 'tokensToWin'>): number {
-  return state.tokensToWin ?? LUDO_CLASSIC_V1.tokensPerPlayer;
+  return state.tokensToWin ?? LUDO_CLASSIC_V3.tokensPerPlayer;
 }
 
 export function isValidTokensToWin(value: unknown): value is number {
   return (
     Number.isInteger(value) &&
     (value as number) >= 1 &&
-    (value as number) <= LUDO_CLASSIC_V1.tokensPerPlayer
+    (value as number) <= LUDO_CLASSIC_V3.tokensPerPlayer
   );
 }
 
@@ -66,14 +66,14 @@ export function colorsForPlayerCount(count: number): LudoColor[] {
 export function createInitialLudoState(
   matchId: string,
   userIds: string[],
-  rulesVersion: LudoRulesVersion = LUDO_CLASSIC_V1.version,
+  rulesVersion: LudoRulesVersion = LUDO_CLASSIC_V3.version,
   options: LudoMatchOptions = {},
 ): LudoGameState {
   if (!matchId.trim()) throw new Error('matchId is required.');
-  const tokensToWin = options.tokensToWin ?? LUDO_CLASSIC_V1.tokensPerPlayer;
+  const tokensToWin = options.tokensToWin ?? LUDO_CLASSIC_V3.tokensPerPlayer;
   if (!isValidTokensToWin(tokensToWin)) throw new RangeError('tokensToWin must be 1 to 4.');
   if (new Set(userIds).size !== userIds.length) throw new Error('Ludo players must be unique.');
-  if (userIds.length < LUDO_CLASSIC_V1.minPlayers || userIds.length > LUDO_CLASSIC_V1.maxPlayers) {
+  if (userIds.length < LUDO_CLASSIC_V3.minPlayers || userIds.length > LUDO_CLASSIC_V3.maxPlayers) {
     throw new RangeError('Ludo requires 2 to 4 players.');
   }
 
@@ -90,7 +90,7 @@ export function createInitialLudoState(
     return {
       userId,
       color,
-      tokens: Array.from({ length: LUDO_CLASSIC_V1.tokensPerPlayer }, (_, index) => ({
+      tokens: Array.from({ length: LUDO_CLASSIC_V3.tokensPerPlayer }, (_, index) => ({
         id: `${color}-${index + 1}`,
         ownerId: userId,
         color,

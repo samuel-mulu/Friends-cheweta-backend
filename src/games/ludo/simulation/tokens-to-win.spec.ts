@@ -37,9 +37,9 @@ describe('first to N home (tokensToWin)', () => {
         },
         seed: `goal-dice-${goal}-${index}`,
         tokensToWin: goal,
-        rulesVersion: (['LUDO_CLASSIC_V1', 'LUDO_CLASSIC_V2', 'LUDO_CLASSIC_V3'] as const)[
-          index % 3
-        ],
+        rulesVersion: (
+          ['LUDO_CLASSIC_V3', 'LUDO_NO_CAPTURE_V1', 'LUDO_MISSED_CAPTURE_V1'] as const
+        )[index % 3],
       });
       const home = (userId: string) =>
         result.finalState.players

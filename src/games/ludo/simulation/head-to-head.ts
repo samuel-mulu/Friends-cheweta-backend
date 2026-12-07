@@ -1,14 +1,14 @@
 /**
  * Bot difficulty check: each pair plays N games with seats swapped every game
  * (cancels first-move advantage). Prints how often the first bot wins.
- *   npm run bots:ludo -- 2000 LUDO_CLASSIC_V2
+ *   npm run bots:ludo -- 2000 LUDO_CLASSIC_V3
  */
 import { isLudoRulesVersion } from '../domain';
 import { AggressiveBot, FastBot, HeuristicBot, LudoBot, MixedBot, RandomBot } from './bots';
 import { simulateLudoMatch } from './ludo.simulator';
 
 const games = Number.parseInt(process.argv[2] ?? '2000', 10);
-const rulesVersion = process.argv[3] ?? 'LUDO_CLASSIC_V2';
+const rulesVersion = process.argv[3] ?? 'LUDO_CLASSIC_V3';
 if (!isLudoRulesVersion(rulesVersion)) throw new Error(`Unknown rules version ${rulesVersion}`);
 
 const make: Record<string, (seed: number) => LudoBot> = {
