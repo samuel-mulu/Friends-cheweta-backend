@@ -49,6 +49,13 @@ export type KartaCard = string;
 
 export const KARTA_TARGET_SCORE = 3;
 
+/**
+ * Times the starter may shuffle per round, while the chooser picks a rank.
+ * Each shuffle is a real reshuffle: a fresh secret seed and a new published
+ * commitment, still before the call.
+ */
+export const KARTA_MAX_SHUFFLES = 3;
+
 /** Rounds needed to win a match of [rulesVersion]: a table round is one. */
 export const kartaTargetScore = (rulesVersion: KartaRulesVersion): number =>
   rulesVersion === KARTA_TABLE_V1 ? 1 : KARTA_TARGET_SCORE;
@@ -91,6 +98,8 @@ export type KartaGameState = {
   dealt: KartaDealt[];
   /** SHA-256 of this round's secret seed (published before the call). */
   deckCommitment: string;
+  /** Shuffles by the starter this round (absent in older states = 0). */
+  shuffles?: number;
   lastRound: KartaRoundResult | null;
   winnerOrder: string[];
   result: 'WIN' | null;
@@ -106,6 +115,7 @@ export type KartaMatchRuntimeState = {
 export enum KartaEventType {
   ROUND_STARTED = 'ROUND_STARTED',
   RANK_CALLED = 'RANK_CALLED',
+  DECK_SHUFFLED = 'DECK_SHUFFLED',
   CARD_FLIPPED = 'CARD_FLIPPED',
   ROUND_WON = 'ROUND_WON',
   PLAYER_RESIGNED = 'PLAYER_RESIGNED',
@@ -128,10 +138,12 @@ export type KartaRuntimeEvent = {
   result?: KartaRoundResult;
   winnerOrder?: string[];
   reason?: 'SCORE' | 'RESIGN';
+  shuffles?: number;
 };
 
 type Base = { commandId: string; playerId: string; expectedVersion: number };
 export type KartaRuntimeCommand =
   | (Base & { type: 'CALL'; rank: KartaRank })
   | (Base & { type: 'FLIP' })
+  | (Base & { type: 'SHUFFLE' })
   | (Base & { type: 'RESIGN' });

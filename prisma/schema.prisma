@@ -478,19 +478,22 @@ model KartaSideStake {
 
 
 model MatchEvent {
-  id        String   @id @default(uuid())
-  matchId   String
-  sequence  Int
-  version   Int
-  commandId String?
-  type      String
-  payload   Json
-  createdAt DateTime @default(now())
+  id                 String   @id @default(uuid())
+  matchId            String
+  sequence           Int
+  version            Int
+  commandId          String?
+  /// Command binding, stored on the first event only.
+  commandFingerprint String?
+  type               String
+  payload            Json
+  createdAt          DateTime @default(now())
 
   match Match @relation(fields: [matchId], references: [id], onDelete: Restrict)
 
   @@unique([matchId, sequence])
   @@index([matchId, version])
+  @@index([matchId, commandId, sequence])
 }
 
 model MatchCheckpoint {

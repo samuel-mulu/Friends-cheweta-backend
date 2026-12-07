@@ -2,6 +2,7 @@ import { GameEntryService } from '../../game-entry/game-entry.service';
 import { MatchStatus } from '../../generated/prisma/enums';
 import { createTestRedis } from '../../test-utils/redis-test.util';
 import { StaleRuntimeStateError } from '../../match-history/match-history.service';
+import { commandFingerprint } from '../turn-game/command-fingerprint';
 import { LudoRuntimeRepository, LudoRuntimeService } from './ludo-runtime.service';
 
 const MATCH = 'match-1';
@@ -41,11 +42,14 @@ async function createHarness(ruleset?: string | null) {
     },
   };
   const history = {
-    persistExecution: jest.fn(async (_input: any): Promise<undefined> => undefined),
-    saveCheckpoint: jest.fn(async () => undefined),
+    persistExecution: jest.fn(async (_input: any): Promise<boolean> => true),
+    saveInitialCheckpoint: jest.fn(async (_matchId: string, state: unknown) => state),
     getCheckpoint: jest.fn(async () => null),
     getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
-    hasCommand: jest.fn(async () => false),
+    getCommandAdmission: jest.fn(async () => ({
+      checkpointMatches: true,
+      command: null as { fingerprint: string; resultingVersion: number } | null,
+    })),
   };
   const settlement = {
     settleMatchResult: jest.fn(async () => undefined),
@@ -135,7 +139,7 @@ describe('LudoRuntimeService on the shared turn-game runtime (real Redis)', () =
     expect(a.game.rulesVersion).toBe('LUDO_CLASSIC_V3');
     expect(a.game.tokensToWin).toBe(4);
     expect(a.startingRoll.candidatePlayerIds).toEqual(['A', 'B']);
-    expect(h.history.saveCheckpoint).toHaveBeenCalledTimes(1);
+    expect(h.history.saveInitialCheckpoint).toHaveBeenCalledTimes(1);
   });
 
   it('rejects commands on a cancelled match even while a snapshot is still in Redis', async () => {
@@ -165,12 +169,13 @@ describe('LudoRuntimeService on the shared turn-game runtime (real Redis)', () =
     expect(h.history.persistExecution).toHaveBeenCalledTimes(2);
     expect(h.history.persistExecution.mock.calls[1][0]).toMatchObject({
       commandId: 'roll-1',
-      resultingVersion: 1,
+      previousVersion: 0,
+      state: { game: { version: 1 } },
     });
     expect(await h.repository.getPending(MATCH)).toEqual([]);
 
     await h.service.retryPostCommit();
-    expect(h.history.saveCheckpoint).toHaveBeenLastCalledWith(MATCH, retried.state);
+    expect(h.history.saveInitialCheckpoint).toHaveBeenCalledTimes(1);
     expect(await h.redis.raw().sMembers(h.repository.postCommitRetryKey())).toEqual([]);
   });
 
@@ -250,9 +255,19 @@ describe('LudoRuntimeService on the shared turn-game runtime (real Redis)', () =
     const state = await h.service.getSnapshot(MATCH, 'A');
     const a = await rollForStart('A', state.game.version, 'roll-a');
     await h.redis.raw().del(h.repository.commandKey(MATCH, 'roll-a'));
-    h.history.hasCommand.mockImplementation(
-      async (...args: any[]) => (args[1] as string) === 'roll-a',
-    );
+    h.history.getCommandAdmission.mockResolvedValueOnce({
+      checkpointMatches: true,
+      command: {
+        fingerprint: commandFingerprint({
+          matchId: MATCH,
+          commandId: 'roll-a',
+          type: 'ROLL_FOR_START',
+          expectedVersion: state.game.version,
+          playerId: 'A',
+        }),
+        resultingVersion: a.version,
+      },
+    });
     const again = await rollForStart('A', state.game.version, 'roll-a');
     expect(again).toMatchObject({ duplicate: true, version: a.version, events: [] });
     expect(again.state.startingRoll).toEqual(a.state.startingRoll);
@@ -438,7 +453,7 @@ describe('LudoRuntimeService on the shared turn-game runtime (real Redis)', () =
     const state = await h.service.getSnapshot(MATCH, 'A');
     let releaseDb!: () => void;
     h.history.persistExecution.mockImplementationOnce(
-      () => new Promise<undefined>((resolve) => (releaseDb = () => resolve(undefined))),
+      () => new Promise<boolean>((resolve) => (releaseDb = () => resolve(true))),
     );
     let done = false;
     const pending = rollForStart('A', state.game.version).then((r) => {
@@ -460,7 +475,7 @@ describe('LudoRuntimeService on the shared turn-game runtime (real Redis)', () =
     h.history.persistExecution.mockImplementation(async (input: any) => {
       await sleep(input.state.game.version === 1 ? 30 : 0); // first write is slower
       order.push(input.state.game.version);
-      return undefined;
+      return true;
     });
     const first = await rollForStart('A', state.game.version);
     await rollForStart('B', first.version);

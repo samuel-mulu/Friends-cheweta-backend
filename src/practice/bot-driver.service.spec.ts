@@ -156,11 +156,14 @@ describe('BotDriverService (full practice game, real Redis runtime)', () => {
         },
       };
       const history = {
-        persistExecution: jest.fn(async () => undefined),
-        saveCheckpoint: jest.fn(async () => undefined),
+        persistExecution: jest.fn(async () => true),
+        saveInitialCheckpoint: jest.fn(async (_matchId: string, state: unknown) => state),
         getCheckpoint: jest.fn(async () => null),
         getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
-        hasCommand: jest.fn(async () => false),
+        getCommandAdmission: jest.fn(async () => ({
+          checkpointMatches: true,
+          command: null as { fingerprint: string; resultingVersion: number } | null,
+        })),
       };
       const config = { get: () => 3600 };
       const runtime = new LudoRuntimeService(
@@ -266,11 +269,14 @@ describe('BotDriverService (full practice game, real Redis runtime)', () => {
         },
       };
       const history = {
-        persistExecution: jest.fn(async () => undefined),
-        saveCheckpoint: jest.fn(async () => undefined),
+        persistExecution: jest.fn(async () => true),
+        saveInitialCheckpoint: jest.fn(async (_matchId: string, state: unknown) => state),
         getCheckpoint: jest.fn(async () => null),
         getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
-        hasCommand: jest.fn(async () => false),
+        getCommandAdmission: jest.fn(async () => ({
+          checkpointMatches: true,
+          command: null as { fingerprint: string; resultingVersion: number } | null,
+        })),
       };
       const runtime = new LudoRuntimeService(
         prisma as any,

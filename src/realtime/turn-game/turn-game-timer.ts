@@ -107,7 +107,20 @@ export class TurnGameTimer<
         state.game.matchId,
       );
     }
-    return this.schedule(state, { ...(previous?.strikes ?? {}), [playerId]: 0 });
+    const strikes = { ...(previous?.strikes ?? {}), [playerId]: 0 };
+    // Someone acted outside their turn (the Karta starter shuffling while the
+    // chooser picks): the player on turn keeps the clock they already had.
+    const current = state.game.currentPlayerId;
+    if (
+      current !== null &&
+      current !== playerId &&
+      previous?.turnEndsAt &&
+      previous.playerId === current &&
+      !this.runtime.definition.isFinished(state)
+    ) {
+      return this.save({ ...this.base(state, strikes), turnEndsAt: previous.turnEndsAt });
+    }
+    return this.schedule(state, strikes);
   }
 
   async processDue(): Promise<void> {

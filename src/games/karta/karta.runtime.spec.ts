@@ -1,4 +1,4 @@
-import { rankOf, shuffledDeck } from './karta.deck';
+import { commitmentOf, rankOf, shuffledDeck } from './karta.deck';
 import { createKartaMatch, executeKartaCommand } from './karta.runtime';
 import { KARTA_TABLE_V1, KARTA_V1, KartaMatchRuntimeState, KartaRank } from './karta.types';
 
@@ -12,7 +12,8 @@ let commandSeq = 0;
 function run(
   state: KartaMatchRuntimeState,
   playerId: string,
-  body: { type: 'CALL'; rank: KartaRank } | { type: 'FLIP' } | { type: 'RESIGN' },
+  body:
+    { type: 'CALL'; rank: KartaRank } | { type: 'FLIP' } | { type: 'SHUFFLE' } | { type: 'RESIGN' },
   newSeed: () => string,
 ) {
   return executeKartaCommand(
@@ -81,6 +82,50 @@ describe('Karta Lat Lat 1v1 (KARTA_LATLAT_V1)', () => {
     const after = run(state, 'a', { type: 'RESIGN' }, newSeed).state;
     expect(after.game).toMatchObject({ phase: 'FINISHED', finishReason: 'RESIGN' });
     expect(after.game.winnerOrder).toEqual(['b', 'a']);
+  });
+});
+
+describe('the starter shuffles while the chooser picks', () => {
+  it('a real reshuffle: new secret and commitment, the turn stays with the chooser', () => {
+    const newSeed = seedSource();
+    const start = createKartaMatch('m1', ['a', 'b'], 'a', newSeed);
+    expect(start.game.shuffles).toBe(0);
+    const { state, events } = run(start, 'a', { type: 'SHUFFLE' }, newSeed);
+    expect(state.secret.seed).not.toBe(start.secret.seed);
+    expect(state.game.deckCommitment).toBe(commitmentOf(state.secret.seed));
+    expect(state.game.deckCommitment).not.toBe(start.game.deckCommitment);
+    expect(state.game).toMatchObject({ shuffles: 1, currentPlayerId: 'b', roundPhase: 'CALLING' });
+    expect(state.game.version).toBe(start.game.version + 1);
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'DECK_SHUFFLED',
+        playerId: 'a',
+        round: 1,
+        shuffles: 1,
+        deckCommitment: state.game.deckCommitment,
+      }),
+    ]);
+  });
+
+  it('only the starter, only before the call, at most 3 times a round', () => {
+    const newSeed = seedSource();
+    let state = createKartaMatch('m1', ['a', 'b'], 'a', newSeed);
+    expect(() => run(state, 'b', { type: 'SHUFFLE' }, newSeed)).toThrow('NOT_STARTER');
+    for (let i = 0; i < 3; i += 1) state = run(state, 'a', { type: 'SHUFFLE' }, newSeed).state;
+    expect(() => run(state, 'a', { type: 'SHUFFLE' }, newSeed)).toThrow('SHUFFLE_LIMIT');
+    state = run(state, 'b', { type: 'CALL', rank: 'K' }, newSeed).state;
+    expect(() => run(state, 'a', { type: 'SHUFFLE' }, newSeed)).toThrow('INVALID_TURN_PHASE');
+  });
+
+  it('the round reveals the last shuffled seed, and the next round may shuffle again', () => {
+    const newSeed = seedSource();
+    let state = createKartaMatch('m1', ['a', 'b'], 'a', newSeed);
+    state = run(state, 'a', { type: 'SHUFFLE' }, newSeed).state;
+    state = run(state, 'a', { type: 'SHUFFLE' }, newSeed).state;
+    const commitment = state.game.deckCommitment;
+    const next = playRound(state, 0, newSeed);
+    expect(commitmentOf(next.game.lastRound!.seed)).toBe(commitment);
+    expect(next.game.shuffles).toBe(0);
   });
 });
 

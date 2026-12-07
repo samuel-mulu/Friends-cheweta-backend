@@ -118,7 +118,7 @@ describeDb('Cheweta player communications', () => {
     Object.assign(process.env, {
       NODE_ENV: 'test',
       DATABASE_URL: database,
-      REDIS_URL: 'redis://127.0.0.1:6379',
+      REDIS_URL: process.env.REDIS_TEST_URL ?? 'redis://127.0.0.1:6379',
       REDIS_KEY_PREFIX: `cheweta-communications-${run}`,
       JWT_ACCESS_SECRET: 'communications-test-access-secret',
       JWT_REFRESH_SECRET: 'communications-test-refresh-secret',

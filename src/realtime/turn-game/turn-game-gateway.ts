@@ -90,7 +90,7 @@ export abstract class TurnGameGateway<
       return {
         ok: true,
         commandId: dto.commandId,
-        version: result.state.game.version,
+        version: result.version,
         duplicate: result.duplicate,
       };
     } catch (error) {

@@ -1,5 +1,6 @@
 import { commitmentOf, rankOf, shuffledDeck } from './karta.deck';
 import {
+  KARTA_MAX_SHUFFLES,
   KARTA_RANKS,
   KARTA_V1,
   KartaEventType,
@@ -37,6 +38,7 @@ function newRound(
     receiverId: null,
     dealt: [],
     deckCommitment: commitmentOf(seed),
+    shuffles: 0,
   };
 }
 
@@ -124,6 +126,28 @@ export function executeKartaCommand(
       events: [
         event(KartaEventType.PLAYER_RESIGNED, { playerId: command.playerId }),
         event(KartaEventType.MATCH_FINISHED, { winnerOrder, reason: 'RESIGN' }),
+      ],
+    };
+  }
+
+  // The starter shuffles while the chooser picks: a fresh secret, a new
+  // commitment, still before the call. The turn stays with the chooser.
+  if (command.type === 'SHUFFLE') {
+    if (command.playerId !== game.starterId) throw new Error('NOT_STARTER');
+    if (game.roundPhase !== 'CALLING') throw new Error('INVALID_TURN_PHASE');
+    const shuffles = (game.shuffles ?? 0) + 1;
+    if (shuffles > KARTA_MAX_SHUFFLES) throw new Error('SHUFFLE_LIMIT');
+    const seed = newSeed();
+    const deckCommitment = commitmentOf(seed);
+    return {
+      state: { game: { ...game, version, deckCommitment, shuffles }, secret: { seed } },
+      events: [
+        event(KartaEventType.DECK_SHUFFLED, {
+          playerId: command.playerId,
+          round: game.round,
+          deckCommitment,
+          shuffles,
+        }),
       ],
     };
   }

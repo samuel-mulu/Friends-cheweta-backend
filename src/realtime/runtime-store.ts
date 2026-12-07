@@ -7,14 +7,17 @@ export type StoredCommandRecord = {
 };
 
 /**
- * A committed command whose history is not yet in PostgreSQL. Written in the
- * same atomic step as the snapshot, removed once PostgreSQL has it, so a
- * crash or a database error in between can always be finished later.
+ * A staged command awaiting PostgreSQL and snapshot publication. Its own
+ * state is kept with its events so recovery cannot pair it with another version.
  */
 export type PendingCommand<E = unknown> = {
   commandId: string;
   resultingVersion: number;
   events: E[];
+  /** Missing only on pending entries written by older servers. */
+  fingerprint?: string;
+  previousVersion?: number;
+  stateJson?: string;
 };
 
 /** Why a commit was refused; nothing was written. */
@@ -28,26 +31,54 @@ export class RuntimeCommitRefusedError extends Error {
 
 /**
  * KEYS: lock, snapshot, command record, pending hash, retry set.
- * ARGV: lock token, version the command was computed from, new state JSON,
- * snapshot TTL, command record JSON, command TTL, command id, pending JSON,
+ * ARGV: lock token, previous version, command id, pending JSON, pending TTL,
  * match id.
  */
 const COMMIT_SCRIPT = `
 if redis.call('get', KEYS[1]) ~= ARGV[1] then return 'LOCK_LOST' end
-if redis.call('exists', KEYS[3]) == 1 then return 'DUPLICATE' end
-local current = redis.call('get', KEYS[2])
-if current then
-  local ok, decoded = pcall(cjson.decode, current)
-  if not ok or tonumber(decoded['game']['version']) ~= tonumber(ARGV[2]) then
-    return 'VERSION_CONFLICT'
-  end
+if redis.call('exists', KEYS[3]) == 1 or redis.call('hexists', KEYS[4], ARGV[3]) == 1 then
+  return 'DUPLICATE'
 end
-redis.call('set', KEYS[2], ARGV[3], 'EX', ARGV[4])
-redis.call('set', KEYS[3], ARGV[5], 'EX', ARGV[6])
-redis.call('hset', KEYS[4], ARGV[7], ARGV[8])
-redis.call('expire', KEYS[4], ARGV[4])
-redis.call('sadd', KEYS[5], ARGV[9])
+local current = redis.call('get', KEYS[2])
+if not current then return 'VERSION_CONFLICT' end
+local ok, decoded = pcall(cjson.decode, current)
+if not ok or tonumber(decoded['game']['version']) ~= tonumber(ARGV[2]) then
+  return 'VERSION_CONFLICT'
+end
+redis.call('hset', KEYS[4], ARGV[3], ARGV[4])
+redis.call('expire', KEYS[4], ARGV[5])
+redis.call('sadd', KEYS[5], ARGV[6])
 return 'OK'
+`;
+
+/** Publish a durable snapshot and receipt, and clear the exact pending record. */
+const FINISH_SCRIPT = `
+if redis.call('hget', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+local current = redis.call('get', KEYS[2])
+if not current or tonumber(cjson.decode(current)['game']['version']) <= tonumber(ARGV[3]) then
+  redis.call('set', KEYS[2], ARGV[4], 'EX', ARGV[5])
+end
+if ARGV[6] ~= '' then redis.call('set', KEYS[3], ARGV[6], 'EX', ARGV[7]) end
+redis.call('hdel', KEYS[1], ARGV[1])
+return 1
+`;
+
+/** Discard only the stale attempt that PostgreSQL rejected. */
+const DISCARD_SCRIPT = `
+if redis.call('hget', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+redis.call('hdel', KEYS[1], ARGV[1])
+redis.call('del', KEYS[2])
+return 1
+`;
+
+/** An older status sync cannot retire the recovery marker for a newer command. */
+const CLEAR_RETRY_SCRIPT = `
+if redis.call('hlen', KEYS[1]) ~= 0 then return 0 end
+local current = redis.call('get', KEYS[2])
+if current and tonumber(cjson.decode(current)['game']['version']) ~= tonumber(ARGV[1]) then
+  return 0
+end
+return redis.call('srem', KEYS[3], ARGV[2])
 `;
 
 /** KEYS: snapshot. ARGV: expected current version, new state JSON, TTL. */
@@ -102,6 +133,19 @@ export class RuntimeStore<TState> {
     return this.redis.getJson<StoredCommandRecord>(this.commandKey(matchId, commandId));
   }
 
+  async dropCommand(
+    matchId: string,
+    commandId: string,
+    record: StoredCommandRecord,
+  ): Promise<void> {
+    await this.redis
+      .raw()
+      .eval(`if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end`, {
+        keys: [this.commandKey(matchId, commandId)],
+        arguments: [JSON.stringify(record)],
+      });
+  }
+
   /** Store only if no snapshot exists; returns the snapshot that is now authoritative. */
   async saveSnapshotIfAbsent(matchId: string, state: TState): Promise<TState> {
     const created = await this.redis.raw().set(this.snapshotKey(matchId), JSON.stringify(state), {
@@ -133,11 +177,8 @@ export class RuntimeStore<TState> {
   }
 
   /**
-   * One atomic, fenced write: only while [lock] is still held, only if the
-   * snapshot is still at [previousVersion] (what the command was computed
-   * from), and only once per command id. Writes the snapshot, the command
-   * record and the pending-history entry together. Throws
-   * RuntimeCommitRefusedError (nothing written) otherwise.
+   * Stage under the current lease and snapshot version. The visible snapshot
+   * stays at the last durable version until PostgreSQL commits.
    */
   async commitCommand<E>(input: {
     matchId: string;
@@ -148,15 +189,14 @@ export class RuntimeStore<TState> {
     resultingVersion: number;
     events: E[];
     lock: RedisLock;
-  }): Promise<void> {
-    const record: StoredCommandRecord = {
-      fingerprint: input.fingerprint,
-      resultingVersion: input.resultingVersion,
-    };
+  }): Promise<PendingCommand<E>> {
     const pending: PendingCommand<E> = {
       commandId: input.commandId,
       resultingVersion: input.resultingVersion,
       events: input.events,
+      fingerprint: input.fingerprint,
+      previousVersion: input.previousVersion,
+      stateJson: JSON.stringify(input.state),
     };
     const result = (await this.redis.raw().eval(COMMIT_SCRIPT, {
       keys: [
@@ -169,16 +209,14 @@ export class RuntimeStore<TState> {
       arguments: [
         input.lock.token,
         String(input.previousVersion),
-        JSON.stringify(input.state),
-        String(this.runtimeTtlSeconds),
-        JSON.stringify(record),
-        String(this.commandTtlSeconds),
         input.commandId,
         JSON.stringify(pending),
+        String(this.runtimeTtlSeconds),
         input.matchId,
       ],
     })) as string;
     if (result !== 'OK') throw new RuntimeCommitRefusedError(result as CommitRefusal);
+    return pending;
   }
 
   /** Committed commands whose history is not yet in PostgreSQL, oldest first. */
@@ -189,28 +227,49 @@ export class RuntimeStore<TState> {
       .sort((a, b) => a.resultingVersion - b.resultingVersion);
   }
 
-  /** Remove these entries; returns the ids this call removed (another finisher may have). */
-  async clearPending(matchId: string, commandIds: string[]): Promise<string[]> {
-    const removed: string[] = [];
-    for (const commandId of commandIds) {
-      if (Number(await this.redis.raw().hDel(this.pendingKey(matchId), commandId)) > 0) {
-        removed.push(commandId);
-      }
-    }
-    return removed;
+  async finishPending(
+    matchId: string,
+    pending: PendingCommand,
+    version: number,
+    stateJson: string,
+    fingerprint: string | null,
+  ): Promise<boolean> {
+    const receipt = fingerprint && {
+      fingerprint,
+      resultingVersion: pending.resultingVersion,
+    };
+    const changed = await this.redis.raw().eval(FINISH_SCRIPT, {
+      keys: [
+        this.pendingKey(matchId),
+        this.snapshotKey(matchId),
+        this.commandKey(matchId, pending.commandId),
+      ],
+      arguments: [
+        pending.commandId,
+        JSON.stringify(pending),
+        String(version),
+        stateJson,
+        String(this.runtimeTtlSeconds),
+        receipt ? JSON.stringify(receipt) : '',
+        String(this.commandTtlSeconds),
+      ],
+    });
+    return Number(changed) === 1;
   }
 
-  /**
-   * Drop commands of a stale branch (never acknowledged): their pending
-   * entries and command records, so a retry is judged against the durable
-   * state instead of being called a duplicate.
-   */
-  async discardPending(matchId: string, commandIds: string[]): Promise<void> {
-    if (commandIds.length === 0) return;
-    const tx = this.redis.raw().multi();
-    tx.hDel(this.pendingKey(matchId), commandIds);
-    tx.del(commandIds.map((commandId) => this.commandKey(matchId, commandId)));
-    await tx.exec();
+  async discardPending(matchId: string, pending: PendingCommand): Promise<boolean> {
+    const changed = await this.redis.raw().eval(DISCARD_SCRIPT, {
+      keys: [this.pendingKey(matchId), this.commandKey(matchId, pending.commandId)],
+      arguments: [pending.commandId, JSON.stringify(pending)],
+    });
+    return Number(changed) === 1;
+  }
+
+  async clearRetry(matchId: string, version: number): Promise<void> {
+    await this.redis.raw().eval(CLEAR_RETRY_SCRIPT, {
+      keys: [this.pendingKey(matchId), this.snapshotKey(matchId), this.postCommitRetryKey()],
+      arguments: [String(version), matchId],
+    });
   }
 
   async refreshSnapshotTtl(matchId: string): Promise<void> {

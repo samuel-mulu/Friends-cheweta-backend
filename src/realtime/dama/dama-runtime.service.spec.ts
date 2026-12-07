@@ -41,11 +41,15 @@ async function createHarness() {
     persistExecution: jest.fn(async (input: any) => {
       if (persistDelayMs) await sleep(persistDelayMs);
       persisted.push(input.state.game.version);
+      return true;
     }),
-    saveCheckpoint: jest.fn(async () => undefined),
+    saveInitialCheckpoint: jest.fn(async (_matchId: string, state: unknown) => state),
     getCheckpoint: jest.fn(async () => null),
     getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
-    hasCommand: jest.fn(async () => false),
+    getCommandAdmission: jest.fn(async () => ({
+      checkpointMatches: true,
+      command: null as { fingerprint: string; resultingVersion: number } | null,
+    })),
   };
   const settlement = {
     settleMatchResult: jest.fn(async () => undefined),
@@ -93,7 +97,7 @@ describe('DamaRuntimeService (real Redis)', () => {
     const { state, light } = await lightAndDark();
     expect(state.game.players.map((p) => p.userId).sort()).toEqual(['A', 'B']);
     expect(state.game.currentPlayerId).toBe(light);
-    expect(h.history.saveCheckpoint).toHaveBeenCalledTimes(1);
+    expect(h.history.saveInitialCheckpoint).toHaveBeenCalledTimes(1);
     expect(h.service.legalMoves(state)).toHaveLength(7);
     await expect(h.service.getSnapshot(MATCH, 'stranger')).rejects.toMatchObject({
       response: { code: 'MATCH_ACCESS_DENIED' },
@@ -158,6 +162,7 @@ describe('DamaRuntimeService (real Redis)', () => {
     near.game.plyCount = 50;
     near.game.pliesSinceProgress = DAMA_DRAW_PLIES - 1;
     near.game.board = boardFrom({ 0: 'L', 15: 'D', 50: 'd' });
+    h.history.getCheckpointVersion.mockResolvedValueOnce(near.game.version);
     await h.store.saveSnapshotIfAbsent(MATCH, near);
 
     const result = await h.service.execute({

@@ -31,11 +31,11 @@ async function createHarness() {
     matchParticipant: { findUnique: jest.fn(async () => ({ id: 'p' })) },
   };
   const history = {
-    persistExecution: jest.fn(async () => undefined),
-    saveCheckpoint: jest.fn(async () => undefined),
+    persistExecution: jest.fn(async () => true),
+    saveInitialCheckpoint: jest.fn(async (_matchId: string, state: unknown) => state),
     getCheckpoint: jest.fn(async () => null),
     getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
-    hasCommand: jest.fn(async () => false),
+    getCommandAdmission: jest.fn(async () => ({ checkpointMatches: true, command: null })),
   };
   const config = { get: (key: string) => (key.startsWith('REDIS_') ? 3600 : 3) };
   const store = new DamaRuntimeRepository(redis, config as any);
@@ -86,6 +86,25 @@ describe('TurnGameTimer (real Redis)', () => {
   afterEach(async () => {
     await h.runtime.flushPersistence();
     await h.cleanup();
+  });
+
+  it('an out-of-turn command (Karta shuffle) keeps the clock of the player on turn', async () => {
+    const state = await h.runtime.getSnapshot(MATCH, 'A');
+    await h.timer.onMatchJoined(MATCH, 'A', state);
+    const first = await h.timer.onMatchJoined(MATCH, 'B', state);
+    const onTurn = state.game.currentPlayerId!;
+    const other = onTurn === 'A' ? 'B' : 'A';
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const bumped = { ...state, game: { ...state.game, version: state.game.version + 1 } };
+    const kept = await h.timer.afterCommand(bumped, other);
+    expect(kept.turnEndsAt).toBe(first.turnEndsAt);
+    expect(kept.version).toBe(bumped.game.version);
+    expect(await h.timer.getTiming(bumped)).toEqual(kept);
+
+    // The player on turn acting still starts a fresh clock.
+    const fresh = await h.timer.afterCommand(bumped, onTurn);
+    expect(Date.parse(fresh.turnEndsAt!)).toBeGreaterThan(Date.parse(first.turnEndsAt!));
   });
 
   it('plays for the absent player and counts a strike when the clock runs out', async () => {

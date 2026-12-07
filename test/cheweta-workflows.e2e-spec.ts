@@ -47,7 +47,7 @@ describeDb('Cheweta payment and SMS workflows with PostgreSQL', () => {
     Object.assign(process.env, {
       NODE_ENV: 'test',
       DATABASE_URL: database,
-      REDIS_URL: 'redis://127.0.0.1:6379',
+      REDIS_URL: process.env.REDIS_TEST_URL ?? 'redis://127.0.0.1:6379',
       REDIS_KEY_PREFIX: `cheweta-workflows-${run}`,
       JWT_ACCESS_SECRET: 'workflow-test-access-secret-not-production',
       JWT_REFRESH_SECRET: 'workflow-test-refresh-secret-not-production',

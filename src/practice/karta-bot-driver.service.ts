@@ -10,12 +10,24 @@ import { PracticeLevel } from './practice.constants';
 
 export type KartaBotAction =
   | { playerId: string; type: 'CALL'; rank: KartaRank }
-  | { playerId: string; type: 'FLIP' };
+  | { playerId: string; type: 'FLIP' }
+  | { playerId: string; type: 'SHUFFLE' };
+
+/**
+ * Pure: whether a bot dealer shuffles once this round (about half the rounds,
+ * the same answer every time it is asked, so it never shuffles twice).
+ */
+export function botShufflesRound(matchId: string, round: number): boolean {
+  let hash = round;
+  for (let i = 0; i < matchId.length; i += 1) hash = (hash * 31 + matchId.charCodeAt(i)) >>> 0;
+  return hash % 2 === 0;
+}
 
 /**
  * Pure: what the bot to act (if any) does now. Karta is pure luck, so every
  * level plays the same way: it calls a random rank and turns the cards at a
- * steady pace. [pickRank] is injectable for tests.
+ * steady pace. A bot dealer may shuffle once while the chooser picks, like
+ * a person would. [pickRank] is injectable for tests.
  */
 export function decideKartaBotAction(
   state: KartaMatchRuntimeState,
@@ -24,6 +36,14 @@ export function decideKartaBotAction(
 ): KartaBotAction | null {
   const { game } = state;
   if (game.phase !== 'PLAYING' || !game.currentPlayerId) return null;
+  if (
+    game.roundPhase === 'CALLING' &&
+    botLevels.has(game.starterId) &&
+    (game.shuffles ?? 0) === 0 &&
+    botShufflesRound(game.matchId, game.round)
+  ) {
+    return { playerId: game.starterId, type: 'SHUFFLE' };
+  }
   if (!botLevels.has(game.currentPlayerId)) return null;
   return game.roundPhase === 'CALLING'
     ? { playerId: game.currentPlayerId, type: 'CALL', rank: pickRank() }
@@ -43,8 +63,11 @@ export class KartaBotDriverService implements OnModuleInit, OnModuleDestroy {
   private unsubscribe?: () => void;
   private unsubscribeTables?: () => void;
 
-  /** Pauses so people can follow (and the card animations finish). */
-  static delays = { CALL: 1200, FLIP: 700 };
+  /**
+   * Pauses so people can follow (and the card animations finish). A bot
+   * chooser facing a person who deals waits longer, so they can shuffle.
+   */
+  static delays = { CALL: 1200, CALL_FOR_PERSON: 3000, FLIP: 700, SHUFFLE: 900 };
 
   constructor(
     prisma: PrismaService,
@@ -72,11 +95,17 @@ export class KartaBotDriverService implements OnModuleInit, OnModuleDestroy {
   async consider(state: KartaMatchRuntimeState): Promise<void> {
     const matchId = state.game.matchId;
     if (this.timers.has(matchId)) return; // already scheduled; it re-decides when it fires
-    const action = decideKartaBotAction(state, await this.levels(state));
+    const levels = await this.levels(state);
+    const action = decideKartaBotAction(state, levels);
     if (!action) return;
+    const delays = KartaBotDriverService.delays;
+    const delay =
+      action.type === 'CALL' && !levels.has(state.game.starterId)
+        ? delays.CALL_FOR_PERSON
+        : delays[action.type];
     this.timers.set(
       matchId,
-      setTimeout(() => void this.act(matchId), KartaBotDriverService.delays[action.type]),
+      setTimeout(() => void this.act(matchId), delay),
     );
   }
 

@@ -41,6 +41,7 @@ export const KARTA_GAME: TurnGameDefinition<
   eventNames: {
     ROUND_STARTED: 'karta:round_started',
     RANK_CALLED: 'karta:rank_called',
+    DECK_SHUFFLED: 'karta:deck_shuffled',
     CARD_FLIPPED: 'karta:card_flipped',
     ROUND_WON: 'karta:round_won',
     PLAYER_RESIGNED: 'karta:player_resigned',

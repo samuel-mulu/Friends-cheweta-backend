@@ -287,6 +287,12 @@ export class KartaGateway extends TurnGameGateway<
     return this.command(socket, dto, { type: 'FLIP' });
   }
 
+  /** The starter reshuffles while the chooser picks a rank (a real reshuffle). */
+  @SubscribeMessage('karta:shuffle')
+  shuffle(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: LudoCommandDto) {
+    return this.command(socket, dto, { type: 'SHUFFLE' });
+  }
+
   @SubscribeMessage('karta:resign')
   resign(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: LudoCommandDto) {
     return this.command(socket, dto, { type: 'RESIGN' });

@@ -4,7 +4,11 @@ import { KARTA_TABLE_V1, KARTA_V1, KartaMatchRuntimeState, createKartaMatch } fr
 import { MatchStatus } from '../generated/prisma/enums';
 import { KartaRuntimeRepository, KartaRuntimeService } from '../realtime/karta/karta.game';
 import { createTestRedis } from '../test-utils/redis-test.util';
-import { KartaBotDriverService, decideKartaBotAction } from './karta-bot-driver.service';
+import {
+  KartaBotDriverService,
+  botShufflesRound,
+  decideKartaBotAction,
+} from './karta-bot-driver.service';
 import { PRACTICE_BOTS } from './practice.constants';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,10 +29,30 @@ describe('decideKartaBotAction', () => {
 
   it("does nothing on the person's turn, and turns the cards when it deals", () => {
     const dealing = state('bot'); // the human calls first
+    dealing.game.shuffles = 1; // already shuffled this round
     expect(decideKartaBotAction(dealing, bots)).toBeNull();
     dealing.game.roundPhase = 'FLIPPING';
     dealing.game.currentPlayerId = 'bot';
     expect(decideKartaBotAction(dealing, bots)).toEqual({ playerId: 'bot', type: 'FLIP' });
+  });
+
+  it('a bot dealer shuffles at most once, in about half the rounds, while the person picks', () => {
+    const rounds = Array.from({ length: 40 }, (_, i) => i + 1);
+    const shuffling = rounds.filter((round) => botShufflesRound('m1', round));
+    expect(shuffling.length).toBeGreaterThan(8);
+    expect(shuffling.length).toBeLessThan(32);
+    // The same answer every time it is asked.
+    expect(rounds.filter((round) => botShufflesRound('m1', round))).toEqual(shuffling);
+
+    const dealing = state('bot');
+    dealing.game.round = shuffling[0];
+    expect(decideKartaBotAction(dealing, bots)).toEqual({ playerId: 'bot', type: 'SHUFFLE' });
+    dealing.game.shuffles = 1;
+    expect(decideKartaBotAction(dealing, bots)).toBeNull();
+
+    const quiet = state('bot');
+    quiet.game.round = rounds.find((round) => !botShufflesRound('m1', round))!;
+    expect(decideKartaBotAction(quiet, bots)).toBeNull();
   });
 
   it('does nothing once the match is over', () => {
@@ -42,7 +66,7 @@ describe('KartaBotDriverService (practice, real Redis runtime)', () => {
   async function play(rulesVersion: string, participants: string[], bots: string[]) {
     const { redis, cleanup } = await createTestRedis();
     const saved = KartaBotDriverService.delays;
-    KartaBotDriverService.delays = { CALL: 0, FLIP: 0 };
+    KartaBotDriverService.delays = { CALL: 0, CALL_FOR_PERSON: 0, FLIP: 0, SHUFFLE: 0 };
     const match = {
       id: 'km1',
       status: MatchStatus.READY as MatchStatus,
@@ -72,11 +96,11 @@ describe('KartaBotDriverService (practice, real Redis runtime)', () => {
       },
     };
     const history = {
-      persistExecution: jest.fn(async () => undefined),
-      saveCheckpoint: jest.fn(async () => undefined),
+      persistExecution: jest.fn(async () => true),
+      saveInitialCheckpoint: jest.fn(async (_matchId: string, state: unknown) => state),
       getCheckpoint: jest.fn(async () => null),
       getCheckpointVersion: jest.fn(async (): Promise<number | null> => null),
-      hasCommand: jest.fn(async () => false),
+      getCommandAdmission: jest.fn(async () => ({ checkpointMatches: true, command: null })),
     };
     const runtime = new KartaRuntimeService(
       prisma as any,
