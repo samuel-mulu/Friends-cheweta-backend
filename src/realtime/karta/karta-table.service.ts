@@ -27,15 +27,24 @@ import { KartaRuntimeService, KartaTurnTimerService } from './karta.game';
 import { KartaSideStakeService } from './karta-side-stake.service';
 import { KartaSideStakeView, stakeRound } from './karta-side-stakes';
 import {
+  CALL_AFTER_ROUND_MS,
+  CALL_ANSWER_MS,
+  KartaCallAnswer,
   KartaTable,
   afterRound,
+  callDue,
   canProposeStake,
   canStart,
+  cannotCall,
   freeSeats,
   inRound,
   leaveOpenRoom,
   nextRoundSeats,
+  resolveCall,
   seatedIds,
+  sitIn,
+  sitOut,
+  waitIfShort,
   withoutPlayer,
 } from './karta-table.rules';
 
@@ -51,12 +60,25 @@ const HOLD_MS = 20_000;
 const MAX_GAP_MS = 45_000;
 /** After the last answer, the round starts this soon. */
 const RESUME_MS = 1500;
+/** After a stake call is decided, everyone sees who is in for this long. */
+const CALL_RESULT_MS = 3000;
 /** Tables live while they are used; every change refreshes this. */
 const TABLE_TTL_SECONDS = 60 * 60;
 const TICK_MS = 1000;
 /** Every this many ticks, look for cancelled rounds, idle rooms and stranded stakes. */
 const RECOVER_EVERY_TICKS = 10;
 const LOCK_WAIT_MS = 2000;
+/** Words for the stake-call and sit-out refusals. */
+const CALL_ERRORS: Record<string, string> = {
+  TABLE_PRACTICE: 'Practice has no stakes.',
+  TABLE_NOT_STARTED: 'Start the room first.',
+  TABLE_CALL_OPEN: 'A call is already open. Answer it first.',
+  TABLE_SITTING_OUT: 'Come back in to call a stake.',
+  TABLE_CALL_USED: 'You already called this round.',
+  TABLE_IN_ROUND: 'Finish this round first.',
+  TABLE_NEED_TWO: 'Two players must stay in.',
+};
+
 /** The hidden mode every player-made room plays on (its stake travels on the table). */
 const ROOM_MODE_CODE = 'KARTA_ROOM';
 
@@ -147,7 +169,10 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     input: { stakeMinor: number; maxSeats: number },
   ): Promise<KartaTableView> {
     if (!Number.isInteger(input.maxSeats) || input.maxSeats < 2 || input.maxSeats > 4)
-      throw new BadRequestException({ code: 'TABLE_SEATS_INVALID', message: 'Choose 2 to 4 seats.' });
+      throw new BadRequestException({
+        code: 'TABLE_SEATS_INVALID',
+        message: 'Choose 2 to 4 seats.',
+      });
     const stake = this.validStake(input.stakeMinor);
     await this.assertFree(userId, stake);
     const mode = await this.roomMode();
@@ -175,7 +200,9 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     };
     await this.save(table);
     await this.leaveLobby(userId);
-    this.logger.log(`room_created table=${table.id} host=${userId} stake=${stake} seats=${input.maxSeats}`);
+    this.logger.log(
+      `room_created table=${table.id} host=${userId} stake=${stake} seats=${input.maxSeats}`,
+    );
     await this.broadcast(table);
     return this.view(table);
   }
@@ -299,7 +326,8 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
   /** Tables of these stakes with a free seat (the older, stake-by-stake lobby). */
   async openTables(gameModeIds: string[]): Promise<KartaTableView[]> {
     const views: KartaTableView[] = [];
-    for (const gameModeId of gameModeIds) views.push(...(await this.listOpen(this.openKey(gameModeId))));
+    for (const gameModeId of gameModeIds)
+      views.push(...(await this.listOpen(this.openKey(gameModeId))));
     return views;
   }
 
@@ -319,7 +347,8 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
 
       let next: KartaTable = { ...table, queue: [...table.queue, userId] };
       // A full room starts by itself.
-      if (next.status === 'OPEN' && freeSeats(next) === 0) next = this.opened(next);
+      if (next.status === 'OPEN' && freeSeats(next) === 0 && next.queue.length > 0)
+        next = this.opened(next);
       await this.save(next);
       if (next.status === 'BETWEEN' && table.status === 'OPEN')
         await this.redis.raw().zAdd(this.betweenKey(), [{ score: next.nextAt!, value: table.id }]);
@@ -383,7 +412,9 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         table.status === 'OPEN' ? leaveOpenRoom(table, userId) : withoutPlayer(table, userId);
       const proposal = next.stakeChange;
       const cleared =
-        proposal && !canProposeStake(next, proposal.byUserId) ? { ...next, stakeChange: null } : next;
+        proposal && !canProposeStake(next, proposal.byUserId)
+          ? { ...next, stakeChange: null }
+          : next;
       await this.redis.raw().del(this.userKey(userId));
       await this.save(cleared);
       await this.broadcast(cleared);
@@ -458,8 +489,105 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     return this.answerStake(userId, accept);
   }
 
+  /**
+   * Call a new stake, up or down ("who's in at 100?"). Anyone in the line may
+   * call, once per round; everyone else seated answers In or Out. It is
+   * decided between rounds: two or more In and it applies, those Out sit out.
+   */
+  async callStake(userId: string, amountMinor: number): Promise<KartaTableView> {
+    const tableId = await this.requireSeat(userId);
+    return this.locked(tableId, async () => {
+      const table = await this.require(tableId);
+      const why = cannotCall(table, userId);
+      if (why)
+        throw new ConflictException({
+          code: why,
+          message: CALL_ERRORS[why] ?? 'You cannot call now.',
+        });
+      const amount = this.validStake(amountMinor, 'TABLE_STAKE_INVALID');
+      if (amount === BigInt(table.stakeMinor))
+        throw new BadRequestException({
+          code: 'TABLE_STAKE_INVALID',
+          message: 'That is already the stake.',
+        });
+      await this.assertBalance(userId, amount);
+      const now = Date.now();
+      const next: KartaTable = {
+        ...table,
+        call: {
+          amountMinor: amount.toString(),
+          byUserId: userId,
+          answers: {},
+          endsAt: now + CALL_ANSWER_MS,
+        },
+        lastCall: null,
+        callRounds: { ...(table.callRounds ?? {}), [userId]: table.round },
+      };
+      await this.save(next);
+      this.logger.log(`table_call table=${table.id} by=${userId} stake=${amount}`);
+      await this.broadcast(next);
+      return this.view(next);
+    });
+  }
+
+  /** In (at the called stake) or Out (sit out if it passes). Changing one's mind is fine until it is decided. */
+  async answerCall(userId: string, answer: KartaCallAnswer): Promise<KartaTableView> {
+    const tableId = await this.requireSeat(userId);
+    return this.locked(tableId, async () => {
+      const table = await this.require(tableId);
+      const call = table.call;
+      if (!call || call.byUserId === userId || !seatedIds(table).includes(userId))
+        throw new ConflictException({ code: 'TABLE_NO_CALL', message: 'Nothing to answer.' });
+      if (answer === 'IN') await this.assertBalance(userId, BigInt(call.amountMinor));
+      let next: KartaTable = {
+        ...table,
+        call: { ...call, answers: { ...call.answers, [userId]: answer } },
+      };
+      // Between rounds, the last answer decides it at once.
+      if (callDue(next, Date.now())) next = await this.decideCall(next);
+      await this.save(next);
+      await this.broadcast(next);
+      return this.view(next);
+    });
+  }
+
+  /** Keep my seat but leave the line (free); "I'm in" brings me back. */
+  async sitOut(userId: string): Promise<KartaTableView> {
+    const tableId = await this.requireSeat(userId);
+    return this.locked(tableId, async () => {
+      const table = await this.require(tableId);
+      const next = sitOut(table, userId);
+      if (typeof next === 'string')
+        throw new ConflictException({
+          code: next,
+          message: CALL_ERRORS[next] ?? 'You cannot sit out now.',
+        });
+      const resumed = await this.resumeIfAnswered(next);
+      await this.save(resumed);
+      this.logger.log(`table_sit_out table=${table.id} user=${userId}`);
+      await this.broadcast(resumed);
+      return this.view(resumed);
+    });
+  }
+
+  /** Back in the line (at its back), at the current stake. */
+  async sitIn(userId: string): Promise<KartaTableView> {
+    const tableId = await this.requireSeat(userId);
+    return this.locked(tableId, async () => {
+      const table = await this.require(tableId);
+      await this.assertBalance(userId, BigInt(table.stakeMinor));
+      const next = sitIn(table, userId);
+      await this.save(next);
+      this.logger.log(`table_sit_in table=${table.id} user=${userId}`);
+      await this.broadcast(next);
+      return this.view(next);
+    });
+  }
+
   /** The stakes of the next round (between rounds) or of the round in play. */
-  async stakes(userId: string): Promise<{ tableId: string; round: number; stakes: KartaSideStakeView[] }> {
+  async stakes(
+    userId: string,
+  ): Promise<{ tableId: string; round: number; stakes: KartaSideStakeView[] }> {
     const tableId = await this.requireSeat(userId);
     const table = await this.require(tableId);
     const round = table.status === 'PLAYING' ? table.round : stakeRound(table);
@@ -535,7 +663,11 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         Date.now(),
         this.pauseOf(table),
       );
-      const next: KartaTable = { ...rotated, holdUntil: null, gapStartedAt: Date.now() };
+      const now = Date.now();
+      const call = rotated.call
+        ? { ...rotated.call, endsAt: Math.max(rotated.call.endsAt, now + CALL_AFTER_ROUND_MS) }
+        : null;
+      const next: KartaTable = { ...rotated, call, holdUntil: null, gapStartedAt: now };
       if (leaving.includes(loserId)) await this.redis.raw().del(this.userKey(loserId));
       await this.save(next);
       await this.redis.raw().zAdd(this.betweenKey(), [{ score: next.nextAt!, value: table.id }]);
@@ -620,6 +752,14 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
           await this.redis.raw().zRem(this.betweenKey(), tableId);
         return;
       }
+      // A stake call is decided first (between rounds): show who is in, then play.
+      if (table.call) {
+        if (!callDue(table, Date.now())) return;
+        const decided = await this.decideCall(table);
+        await this.save(decided);
+        await this.broadcast(decided);
+        return;
+      }
       // Stop until agreement: wait for answers, but never past the hold.
       if (Date.now() < (table.holdUntil ?? 0) && (await this.pending(table))) return;
 
@@ -631,15 +771,29 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         const reason = await this.cannotPlay(table, userId, stake);
         if (reason) reasons.set(userId, reason);
       }
+      // Sitting out keeps a seat only while connected.
+      for (const userId of table.bench ?? [])
+        if (!(await this.presence.isOnline(userId))) reasons.set(userId, 'OFFLINE');
       const seats = nextRoundSeats(table, (id) => !reasons.has(id));
       for (const [userId, reason] of reasons) {
         await this.redis.raw().del(this.userKey(userId));
         this.publisher.publishUser(userId, 'karta:table:removed', { tableId, reason });
       }
       if (!seats || (table.practice && reasons.has(table.hostId ?? ''))) {
+        // Others sit out: the room waits for someone to come back in or join.
+        let rest = waitIfShort(table);
+        for (const userId of reasons.keys()) rest = withoutPlayer(rest, userId);
+        if (!table.practice && rest.status === 'OPEN') {
+          await this.save(rest);
+          await this.redis.raw().zRem(this.betweenKey(), tableId);
+          this.logger.log(`table_waiting table=${table.id}`);
+          await this.broadcast(rest);
+          return;
+        }
         await this.close({ ...table, queue: table.queue.filter((id) => !reasons.has(id)) });
         return;
       }
+      const bench = (table.bench ?? []).filter((id) => !reasons.has(id));
 
       const round = table.round + 1;
       const matchmakingKey = `karta-table:${table.id}:${round}`;
@@ -668,6 +822,8 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         status: 'PLAYING',
         nextAt: null,
         stakeChange: null, // an unanswered change is declined by the start
+        bench,
+        lastCall: null,
         holdUntil: null,
         gapStartedAt: null,
       };
@@ -718,8 +874,20 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     return { ...table, nextAt, holdUntil: null };
   }
 
+  /** Decide the open call; the next round starts a moment later. */
+  private async decideCall(table: KartaTable): Promise<KartaTable> {
+    const decided = resolveCall(table);
+    const nextAt = Math.max(table.nextAt ?? 0, Date.now() + CALL_RESULT_MS);
+    await this.redis.raw().zAdd(this.betweenKey(), [{ score: nextAt, value: table.id }]);
+    const result = decided.lastCall;
+    this.logger.log(
+      `table_call_${result?.passed ? 'passed' : 'failed'} table=${table.id} stake=${decided.stakeMinor} in=${result?.inIds.length ?? 0}`,
+    );
+    return { ...decided, nextAt, holdUntil: null };
+  }
+
   private async pending(table: KartaTable): Promise<boolean> {
-    if (table.stakeChange) return true;
+    if (table.stakeChange || table.call) return true;
     return !table.practice && this.sideStakes.hasOpenOffers(table.id, stakeRound(table));
   }
 
@@ -736,7 +904,8 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       matchmakingKey,
     });
     // Bots are always "in the room", so the turn clock starts with the person.
-    for (const id of players) if (table.botIds?.includes(id)) await this.joins.markJoined(match.id, id);
+    for (const id of players)
+      if (table.botIds?.includes(id)) await this.joins.markJoined(match.id, id);
     // Load the round now: the person may only watch it (two bots), and its
     // bots may act first, so nobody's join can be waited for.
     const state = await this.runtime.getSnapshot(match.id, players[0]);
@@ -773,7 +942,11 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Why [userId] cannot play the next round, or null. */
-  private async cannotPlay(table: KartaTable, userId: string, stake: bigint): Promise<string | null> {
+  private async cannotPlay(
+    table: KartaTable,
+    userId: string,
+    stake: bigint,
+  ): Promise<string | null> {
     if (table.botIds?.includes(userId)) return null; // practice bots are always there
     if (!(await this.presence.isOnline(userId))) return 'OFFLINE';
     if (table.practice) return null;
@@ -839,7 +1012,10 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     });
     if (existing?.enabled) return existing;
     if (existing)
-      throw new ConflictException({ code: 'LOBBY_MODE_DISABLED', message: 'Rooms are closed now.' });
+      throw new ConflictException({
+        code: 'LOBBY_MODE_DISABLED',
+        message: 'Rooms are closed now.',
+      });
     const template = await this.prisma.gameMode.findFirst({
       where: { enabled: true, game: { code: 'KARTA', enabled: true } },
       orderBy: { stakeAmountMinor: 'asc' },
@@ -929,6 +1105,9 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       stakeChange,
       raise: stakeChange,
       holdUntil: table.holdUntil ?? null,
+      call: table.call ?? null,
+      lastCall: table.lastCall ?? null,
+      bench: table.bench ?? [],
       players: ids.map((id) => ({
         userId: id,
         fullName: users.find((user) => user.id === id)?.fullName ?? 'Player',
@@ -950,7 +1129,11 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
   private async publishStakes(table: KartaTable, round = stakeRound(table)): Promise<void> {
     const stakes = await this.sideStakes.forRound(table.id, round);
     for (const userId of seatedIds(table))
-      this.publisher.publishUser(userId, 'karta:table:stakes', { tableId: table.id, round, stakes });
+      this.publisher.publishUser(userId, 'karta:table:stakes', {
+        tableId: table.id,
+        round,
+        stakes,
+      });
   }
 
   private async save(table: KartaTable): Promise<void> {

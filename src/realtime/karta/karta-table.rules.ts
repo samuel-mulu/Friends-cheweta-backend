@@ -97,7 +97,10 @@ export const activeIds = (table: KartaTable): string[] => [
 ];
 
 /** Everyone seated: the line, then those sitting out. */
-export const seatedIds = (table: KartaTable): string[] => [...activeIds(table), ...(table.bench ?? [])];
+export const seatedIds = (table: KartaTable): string[] => [
+  ...activeIds(table),
+  ...(table.bench ?? []),
+];
 
 export const freeSeats = (table: KartaTable): number =>
   table.status === 'CLOSED' ? 0 : table.maxSeats - seatedIds(table).length;
@@ -171,7 +174,7 @@ export function withoutPlayer(table: KartaTable, userId: string): KartaTable {
  * Fewer than two in the line while others sit out: the room waits like an
  * open room (its starter hosts it) until someone comes back in or joins.
  */
-function waitIfShort(table: KartaTable): KartaTable {
+export function waitIfShort(table: KartaTable): KartaTable {
   if (table.status !== 'BETWEEN' || table.queue.length > 0 || !(table.bench ?? []).length)
     return table;
   return {
@@ -207,7 +210,9 @@ export function canProposeStake(table: KartaTable, userId: string): boolean {
 
 /** The host starts an open room once someone has joined them. */
 export const canStart = (table: KartaTable, userId: string): boolean =>
-  table.status === 'OPEN' && (table.hostId ?? table.starterId) === userId && table.queue.length >= 1;
+  table.status === 'OPEN' &&
+  (table.hostId ?? table.starterId) === userId &&
+  table.queue.length >= 1;
 
 /** Someone leaves an open room: out at once; the host role passes on. */
 export function leaveOpenRoom(table: KartaTable, userId: string): KartaTable {
@@ -302,7 +307,7 @@ export function sitOut(table: KartaTable, userId: string): KartaTable | string {
 }
 
 /** Back in: to the back of the line, at the current stake. */
-export function sitIn(table: KartaTable, userId: string): KartaTable | string {
+export function sitIn(table: KartaTable, userId: string): KartaTable {
   if (!(table.bench ?? []).includes(userId)) return table;
   return {
     ...table,

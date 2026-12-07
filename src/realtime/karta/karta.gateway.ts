@@ -49,6 +49,11 @@ export class KartaTableAnswerDto {
   accept!: boolean;
 }
 
+export class KartaCallAnswerDto {
+  @IsIn(['IN', 'OUT'])
+  answer!: 'IN' | 'OUT';
+}
+
 export class KartaTableCreateDto {
   @IsInt()
   @Min(1)
@@ -182,7 +187,10 @@ export class KartaGateway extends TurnGameGateway<
 
   /** Make a room: I host it, set its stake and seats, and start it when others join. */
   @SubscribeMessage('karta:table:create')
-  tableCreate(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaTableCreateDto) {
+  tableCreate(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaTableCreateDto,
+  ) {
     return this.rooms(socket, (userId) => this.tables.create(userId, dto));
   }
 
@@ -194,8 +202,40 @@ export class KartaGateway extends TurnGameGateway<
 
   /** A new stake (up or down) from the next round; the other player answers. */
   @SubscribeMessage('karta:table:stake')
-  tableStake(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaTableRaiseDto) {
+  tableStake(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaTableRaiseDto,
+  ) {
     return this.rooms(socket, (userId) => this.tables.proposeStake(userId, dto.amountMinor));
+  }
+
+  /** "Who's in at this stake?": anyone in the line calls; everyone else answers. */
+  @SubscribeMessage('karta:table:call')
+  tableCall(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaTableRaiseDto,
+  ) {
+    return this.rooms(socket, (userId) => this.tables.callStake(userId, dto.amountMinor));
+  }
+
+  @SubscribeMessage('karta:table:call_answer')
+  tableCallAnswer(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaCallAnswerDto,
+  ) {
+    return this.rooms(socket, (userId) => this.tables.answerCall(userId, dto.answer));
+  }
+
+  /** Keep the seat, leave the line (free). */
+  @SubscribeMessage('karta:table:sit_out')
+  tableSitOut(@ConnectedSocket() socket: AuthenticatedSocket) {
+    return this.rooms(socket, (userId) => this.tables.sitOut(userId));
+  }
+
+  /** Back in the line at the current stake. */
+  @SubscribeMessage('karta:table:sit_in')
+  tableSitIn(@ConnectedSocket() socket: AuthenticatedSocket) {
+    return this.rooms(socket, (userId) => this.tables.sitIn(userId));
   }
 
   @SubscribeMessage('karta:table:stake_answer')
@@ -214,7 +254,10 @@ export class KartaGateway extends TurnGameGateway<
 
   /** Back a player of the next round; someone backing the other player matches it. */
   @SubscribeMessage('karta:table:bet')
-  tableBet(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaSideStakeOfferDto) {
+  tableBet(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaSideStakeOfferDto,
+  ) {
     return this.rooms(socket, async (userId) => {
       await this.tables.offerSideStake(userId, dto.backedId, dto.amountMinor);
       return this.tables.stakes(userId);
@@ -222,7 +265,10 @@ export class KartaGateway extends TurnGameGateway<
   }
 
   @SubscribeMessage('karta:table:bet_take')
-  tableBetTake(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: KartaSideStakeIdDto) {
+  tableBetTake(
+    @ConnectedSocket() socket: AuthenticatedSocket,
+    @MessageBody() dto: KartaSideStakeIdDto,
+  ) {
     return this.rooms(socket, async (userId) => {
       await this.tables.takeSideStake(userId, dto.stakeId);
       return this.tables.stakes(userId);

@@ -5,7 +5,11 @@ import {
   afterRound,
   canProposeStake,
   canStart,
+  cannotCall,
   leaveOpenRoom,
+  resolveCall,
+  sitIn,
+  sitOut,
   nextRoundSeats,
   upcomingPair,
   withoutPlayer,
@@ -132,6 +136,98 @@ describe('Karta table seating rules', () => {
   });
 });
 
+describe('Karta stake call ("who\'s in?") and sitting out', () => {
+  /** A dealt and won round 1; the line is A (deals), C (chooses next), D, B. */
+  const between = (extra: Partial<KartaTable> = {}) =>
+    baseTable({
+      status: 'BETWEEN',
+      receiverId: null,
+      matchId: null,
+      queue: ['C', 'D', 'B'],
+      ...extra,
+    });
+  const call = (answers: Record<string, 'IN' | 'OUT'>, by = 'C') => ({
+    amountMinor: '10000',
+    byUserId: by,
+    answers,
+    endsAt: 0,
+  });
+
+  it('two or more In: the new stake applies; those Out (or silent) sit out and keep their seat', () => {
+    const next = resolveCall(between({ call: call({ A: 'IN', D: 'OUT' }) }));
+    expect(next).toMatchObject({
+      stakeMinor: '10000',
+      starterId: 'A',
+      queue: ['C'],
+      bench: ['D', 'B'],
+      call: null,
+      lastCall: { passed: true, inIds: ['A', 'C'], outIds: ['D', 'B'] },
+    });
+  });
+
+  it('a dealer who is Out hands the deal to the first In in line', () => {
+    const next = resolveCall(between({ call: call({ A: 'OUT', D: 'IN', B: 'IN' }) }));
+    expect(next).toMatchObject({ starterId: 'C', queue: ['D', 'B'], bench: ['A'] });
+  });
+
+  it('fewer than two In: nothing changes', () => {
+    const table = between({ call: call({ A: 'OUT', D: 'OUT' }) });
+    const next = resolveCall(table);
+    expect(next).toMatchObject({
+      stakeMinor: '5000',
+      starterId: 'A',
+      queue: ['C', 'D', 'B'],
+      call: null,
+    });
+    expect(next.lastCall).toMatchObject({ passed: false });
+  });
+
+  it('someone sitting out who says In comes back at the back of the line', () => {
+    const next = resolveCall(
+      between({ queue: ['C', 'D'], bench: ['B'], call: call({ A: 'IN', D: 'IN', B: 'IN' }) }),
+    );
+    expect(next).toMatchObject({ starterId: 'A', queue: ['C', 'D', 'B'], bench: [] });
+  });
+
+  it('who may call: anyone in the line, once a round, one call at a time, never in practice', () => {
+    expect(cannotCall(between(), 'D')).toBeNull();
+    expect(cannotCall(baseTable(), 'C')).toBeNull(); // during a round: decided after it
+    expect(cannotCall(between({ call: call({}) }), 'D')).toBe('TABLE_CALL_OPEN');
+    expect(cannotCall(between({ callRounds: { D: 1 } }), 'D')).toBe('TABLE_CALL_USED');
+    expect(cannotCall(between({ queue: ['C', 'D'], bench: ['B'] }), 'B')).toBe('TABLE_SITTING_OUT');
+    expect(cannotCall(between({ practice: true }), 'A')).toBe('TABLE_PRACTICE');
+    expect(cannotCall(baseTable({ status: 'OPEN' }), 'A')).toBe('TABLE_NOT_STARTED');
+  });
+
+  it('sitting out: free, keeps the seat; not mid-round; two must stay in; back in at the end of the line', () => {
+    expect(sitOut(between(), 'D')).toMatchObject({ queue: ['C', 'B'], bench: ['D'] });
+    expect(sitOut(between(), 'A')).toMatchObject({
+      starterId: 'C',
+      queue: ['D', 'B'],
+      bench: ['A'],
+    });
+    expect(sitOut(baseTable(), 'B')).toBe('TABLE_IN_ROUND');
+    expect(sitOut(baseTable(), 'C')).toMatchObject({ queue: ['D'], bench: ['C'] }); // waiting, mid-round: fine
+    expect(sitOut(between({ queue: ['C'], bench: ['D'] }), 'C')).toBe('TABLE_NEED_TWO');
+    expect(sitIn(between({ queue: ['C'], bench: ['D'] }), 'D')).toMatchObject({
+      queue: ['C', 'D'],
+      bench: [],
+    });
+  });
+
+  it('when the line drops to one while others sit out, the room waits (its dealer hosts it)', () => {
+    const next = withoutPlayer(between({ queue: ['C'], bench: ['D'] }), 'C');
+    expect(next).toMatchObject({
+      status: 'OPEN',
+      starterId: 'A',
+      hostId: 'A',
+      queue: [],
+      bench: ['D'],
+    });
+    expect(canStart(sitIn(next, 'D'), 'A')).toBe(true);
+  });
+});
+
 async function harness() {
   const { redis, cleanup } = await createTestRedis();
   const balances = new Map<string, bigint>(
@@ -142,7 +238,10 @@ async function harness() {
   const matches = new Map<string, any>();
 
   const gameModes = new Map<string, any>([
-    ['KARTA_1V1_10', { id: 'karta-1v1', gameId: 'karta', platformFeeBps: 0, turnDurationSeconds: 15 }],
+    [
+      'KARTA_1V1_10',
+      { id: 'karta-1v1', gameId: 'karta', platformFeeBps: 0, turnDurationSeconds: 15 },
+    ],
   ]);
   const created: any[] = [];
   const prisma = {
@@ -193,7 +292,11 @@ async function harness() {
   };
   const settlement = { settleMatchResult: jest.fn(async () => ({})) };
   const presence = { isOnline: jest.fn(async (id: string) => online.has(id)) };
-  const publisher = { publishUser: jest.fn(), publishLobby: jest.fn(), publishLobbyGame: jest.fn() };
+  const publisher = {
+    publishUser: jest.fn(),
+    publishLobby: jest.fn(),
+    publishLobbyGame: jest.fn(),
+  };
   const runtime = {
     onExecuted: jest.fn(() => () => undefined),
     getSnapshot: jest.fn(async (matchId: string) => ({ game: { matchId } })),
@@ -209,7 +312,9 @@ async function harness() {
     take: jest.fn(async (table: any) => offers.set(`${table.id}:${table.round + 1}`, 0)),
     withdraw: jest.fn(async () => undefined),
     withdrawAllOf: jest.fn(async () => undefined),
-    hasOpenOffers: jest.fn(async (id: string, round: number) => (offers.get(`${id}:${round}`) ?? 0) > 0),
+    hasOpenOffers: jest.fn(
+      async (id: string, round: number) => (offers.get(`${id}:${round}`) ?? 0) > 0,
+    ),
     forRound: jest.fn(async () => []),
     bindRound: jest.fn(async () => undefined),
     settleMatch: jest.fn(async () => []),
@@ -513,9 +618,9 @@ describe('KartaTableService (real Redis)', () => {
       await expect(h.service.create('A', { stakeMinor: 250, maxSeats: 3 })).rejects.toMatchObject({
         response: { code: 'CUSTOM_STAKE_INVALID' },
       });
-      await expect(h.service.create('A', { stakeMinor: 1000, maxSeats: 5 })).rejects.toMatchObject(
-        { response: { code: 'TABLE_SEATS_INVALID' } },
-      );
+      await expect(h.service.create('A', { stakeMinor: 1000, maxSeats: 5 })).rejects.toMatchObject({
+        response: { code: 'TABLE_SEATS_INVALID' },
+      });
       h.balances.set('A', 500n);
       await expect(h.service.create('A', { stakeMinor: 1000, maxSeats: 3 })).rejects.toMatchObject({
         response: { code: 'INSUFFICIENT_BALANCE_FOR_MATCH' },
@@ -565,7 +670,11 @@ describe('KartaTableService (real Redis)', () => {
       const tableId = await afterFirstRound();
       await h.service.proposeStake('A', 20_000);
       await h.nextRound(tableId, 25_000);
-      expect(await h.mine('A')).toMatchObject({ status: 'PLAYING', stakeMinor: '5000', stakeChange: null });
+      expect(await h.mine('A')).toMatchObject({
+        status: 'PLAYING',
+        stakeMinor: '5000',
+        stakeChange: null,
+      });
     });
 
     it('an open side-stake offer holds the round; once matched it starts and the stakes join it', async () => {
@@ -590,6 +699,110 @@ describe('KartaTableService (real Redis)', () => {
     });
   });
 
+  describe('stake call', () => {
+    /** A, B, C, D seated; A beat B: next A deals, C chooses, then D, B. */
+    const fourAfterRoundOne = async () => {
+      const table = await h.open();
+      await h.service.join('C', table.id);
+      await h.service.join('D', table.id);
+      await h.roundEnds('m1', ['A', 'B']);
+      return table.id;
+    };
+
+    it('a call pauses the next round; the last answer decides it; those Out sit out', async () => {
+      const tableId = await fourAfterRoundOne();
+      expect(await h.service.callStake('C', 10_000)).toMatchObject({
+        call: { amountMinor: '10000', byUserId: 'C', answers: {} },
+      });
+      await expect(h.service.callStake('D', 2000)).rejects.toMatchObject({
+        response: { code: 'TABLE_CALL_OPEN' },
+      });
+      await h.nextRound(tableId); // the pause is over, but answers are not in
+      expect(await h.mine('A')).toMatchObject({ status: 'BETWEEN', call: { byUserId: 'C' } });
+
+      await h.service.answerCall('A', 'IN');
+      await h.service.answerCall('B', 'IN');
+      const decided = await h.service.answerCall('D', 'OUT');
+      expect(decided).toMatchObject({
+        stakeMinor: '10000',
+        call: null,
+        queue: ['C', 'B'],
+        bench: ['D'],
+        lastCall: { passed: true, outIds: ['D'] },
+      });
+      await h.nextRound(tableId);
+      expect(h.matchCreation.createSecuredMatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ playerIds: ['A', 'C'], stakeAmountMinor: 10_000n }),
+      );
+      expect(await h.mine('D')).toMatchObject({ status: 'PLAYING', bench: ['D'], lastCall: null });
+    });
+
+    it('In needs the money for the called stake; sitting back in needs the current one', async () => {
+      await fourAfterRoundOne();
+      h.balances.set('B', 6000n);
+      await h.service.callStake('C', 10_000);
+      await expect(h.service.answerCall('B', 'IN')).rejects.toMatchObject({
+        response: { code: 'INSUFFICIENT_BALANCE_FOR_MATCH' },
+      });
+      await h.service.answerCall('B', 'OUT');
+      await h.service.answerCall('A', 'IN');
+      await h.service.answerCall('D', 'IN');
+      await expect(h.service.sitIn('B')).rejects.toMatchObject({
+        response: { code: 'INSUFFICIENT_BALANCE_FOR_MATCH' },
+      });
+      h.balances.set('B', 20_000n);
+      expect(await h.service.sitIn('B')).toMatchObject({ queue: ['C', 'D', 'B'], bench: [] });
+    });
+
+    it('a call made during a round is decided after it; silence counts as Out', async () => {
+      const table = await h.open();
+      await h.service.join('C', table.id);
+      await h.service.callStake('A', 2000);
+      await h.service.answerCall('C', 'IN');
+      await h.roundEnds('m1', ['A', 'B']);
+      await h.nextRound(table.id, 5000); // B gets time after the round
+      expect(await h.mine('A')).toMatchObject({ status: 'BETWEEN', call: { byUserId: 'A' } });
+      await h.nextRound(table.id, 25_000); // past the 20 s answer window
+      expect(await h.mine('A')).toMatchObject({ stakeMinor: '2000', bench: ['B'], call: null });
+    });
+
+    it('a failed call changes nothing and the table plays on', async () => {
+      const tableId = await fourAfterRoundOne();
+      await h.service.callStake('C', 50_000);
+      for (const id of ['A', 'B', 'D']) await h.service.answerCall(id, 'OUT');
+      expect(await h.mine('C')).toMatchObject({
+        stakeMinor: '5000',
+        bench: [],
+        lastCall: { passed: false },
+      });
+      await h.nextRound(tableId);
+      expect(await h.mine('C')).toMatchObject({
+        status: 'PLAYING',
+        starterId: 'A',
+        receiverId: 'C',
+      });
+    });
+
+    it('sitting out between rounds; when only one is left in line the room waits, then starts again', async () => {
+      const table = await h.open();
+      await h.service.join('C', table.id);
+      await h.roundEnds('m1', ['A', 'B']);
+      expect(await h.service.sitOut('B')).toMatchObject({ queue: ['C'], bench: ['B'] });
+      await expect(h.service.sitOut('C')).rejects.toMatchObject({
+        response: { code: 'TABLE_NEED_TWO' },
+      });
+      await h.service.leave('C');
+      expect(await h.mine('A')).toMatchObject({
+        status: 'OPEN',
+        hostId: 'A',
+        queue: [],
+        bench: ['B'],
+      });
+      await h.service.sitIn('B');
+      expect(await h.service.start('A')).toMatchObject({ status: 'BETWEEN', queue: ['B'] });
+    });
+  });
+
   describe('practice tables (bots)', () => {
     it('rounds are free matches; bots wait in line and play their own rounds', async () => {
       const view = await h.service.createPractice('A', ['bot1', 'bot2']);
@@ -604,7 +817,11 @@ describe('KartaTableService (real Redis)', () => {
         matchmakingKey: `karta-table:${view.id}:1`,
       });
       expect(h.joins.markJoined).toHaveBeenCalledWith(h.created[0].id, 'bot1');
-      expect(await h.mine('A')).toMatchObject({ starterId: 'A', receiverId: 'bot1', queue: ['bot2'] });
+      expect(await h.mine('A')).toMatchObject({
+        starterId: 'A',
+        receiverId: 'bot1',
+        queue: ['bot2'],
+      });
 
       // The person loses: the bots play the next round while they wait.
       await h.roundEnds(h.created[0].id, ['bot1', 'A']);
