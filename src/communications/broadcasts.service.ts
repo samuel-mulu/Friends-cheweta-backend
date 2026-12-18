@@ -8,6 +8,7 @@ import { RECOVERABLE_MATCH_STATUSES } from '../common/match-status';
 import { AuditService } from '../audit/audit.service';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { PushService } from '../push/push.service';
 import {
   ADMIN_OPERATIONS_ROOM,
   PLAYER_COMMUNICATIONS_ROOM,
@@ -39,6 +40,7 @@ export class BroadcastsService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimePublisherService,
     private readonly audit: AuditService,
+    private readonly push: PushService,
   ) {}
 
   async inbox(userId: string, page: number, spotlightId?: string) {
@@ -136,6 +138,7 @@ export class BroadcastsService {
       return created;
     });
     this.publishChange(result, forcedLive ? 'FORCED_CHANGED' : 'PUBLISHED');
+    this.pushToEveryone(result);
     return result;
   }
 
@@ -162,6 +165,7 @@ export class BroadcastsService {
       return { row, changed: true };
     });
     if (changed) this.publishChange(row, 'FORCED_CHANGED');
+    if (changed && enabled) this.pushToEveryone(row);
     return row;
   }
 
@@ -183,6 +187,7 @@ export class BroadcastsService {
       return updated;
     });
     this.publishChange(row, 'REMINDED');
+    this.pushToEveryone(row);
     return row;
   }
 
@@ -272,5 +277,10 @@ export class BroadcastsService {
       'broadcast:changed',
       { id: row.id, revision: row.revision, kind },
     );
+  }
+
+  /** The notice on every phone too (the app shows it inside when open). */
+  private pushToEveryone(row: { id: string; title: string; body: string }) {
+    this.push.toEveryone({ kind: 'BROADCAST', broadcastId: row.id, title: row.title, body: row.body });
   }
 }

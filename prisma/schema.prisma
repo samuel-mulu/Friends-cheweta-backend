@@ -142,6 +142,7 @@ model User {
   matchParticipants MatchParticipant[]
   matchEntries      MatchEntry[]
   notifications     Notification[]
+  pushDevices       PushDevice[]
   broadcasts        AdminBroadcast[] @relation("BroadcastAuthor")
   broadcastDismissals BroadcastDismissal[]
   feedback          PlayerFeedback[] @relation("PlayerFeedbackOwner")
@@ -594,6 +595,23 @@ model Notification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
+}
+
+/// A phone that receives push notifications (Firebase). One row per token;
+/// a token moves to whoever signs in on that phone last.
+model PushDevice {
+  id         String   @id @default(uuid())
+  userId     String
+  token      String   @unique
+  platform   String
+  /// The app's language on that phone (en, am, ti, om): pushes are written in it.
+  language   String   @default("am")
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, lastSeenAt])
 }
 
 model RiskFlag {

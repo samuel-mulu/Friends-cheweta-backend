@@ -8,6 +8,7 @@ import {
 import { Prisma } from '../generated/prisma/client';
 import { UserStatus } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
+import { PushService } from '../push/push.service';
 import { RedisService } from '../redis/redis.service';
 import { normalizeChatText } from './chat.types';
 
@@ -50,9 +51,13 @@ const RATE_LIMIT = { count: 8, windowSeconds: 10 };
 export class DirectChatService {
   private readonly logger = new Logger(DirectChatService.name);
 
+  /** One push per conversation in this window: a burst of messages makes one. */
+  static readonly pushThrottleSeconds = 30;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly push: PushService,
   ) {}
 
   static conversationId(a: string, b: string): string {
@@ -83,6 +88,12 @@ export class DirectChatService {
       });
       this.logger.log(
         `chat_direct_message sender=${senderId} recipient=${recipientId} message=${row.id}`,
+      );
+      // On the recipient's phone when the app is closed (open, it shows in the app).
+      this.push.toUser(
+        recipientId,
+        { kind: 'CHAT_MESSAGE', senderId, senderName: names.get(senderId) ?? '', text },
+        { key: `chat:${senderId}:${recipientId}`, seconds: DirectChatService.pushThrottleSeconds },
       );
       return { message: this.view(row, names), duplicate: false };
     } catch (error) {

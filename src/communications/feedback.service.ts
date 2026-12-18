@@ -7,6 +7,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { PushService } from '../push/push.service';
 import {
   ADMIN_OPERATIONS_ROOM,
   RealtimePublisherService,
@@ -46,6 +47,7 @@ export class FeedbackService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimePublisherService,
     private readonly audit: AuditService,
+    private readonly push: PushService,
   ) {}
 
   async submit(userId: string, input: SubmitFeedbackDto) {
@@ -164,6 +166,7 @@ export class FeedbackService {
       return result;
     });
     this.publish(row.id, 'REPLIED', row.user.id);
+    this.push.toUser(row.user.id, { kind: 'SUPPORT_REPLY', feedbackId: row.id });
     return row;
   }
 
@@ -211,6 +214,7 @@ export class FeedbackService {
       return updated;
     });
     this.publish(id, input.adminReply ? 'REPLIED' : 'STATUS_CHANGED', row.user.id);
+    if (input.adminReply) this.push.toUser(row.user.id, { kind: 'SUPPORT_REPLY', feedbackId: id });
     return row;
   }
 

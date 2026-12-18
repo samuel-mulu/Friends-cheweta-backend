@@ -1,10 +1,15 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { noticeForNotification } from '../push/push-texts';
+import { PushService } from '../push/push.service';
 
 @Injectable()
 export class NotificationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly push: PushService,
+  ) {}
 
   async create(input: {
     userId: string;
@@ -21,7 +26,7 @@ export class NotificationsService {
       if (existing) return existing;
     }
     try {
-      return await this.prisma.notification.create({
+      const row = await this.prisma.notification.create({
         data: {
           userId: input.userId,
           type: input.type,
@@ -31,6 +36,10 @@ export class NotificationsService {
           dedupeKey: input.dedupeKey ?? null,
         },
       });
+      // New rows only: a repeated create (same dedupe key) pushes nothing.
+      const notice = noticeForNotification(input.type, input.data);
+      if (notice) this.push.toUser(input.userId, notice);
+      return row;
     } catch (error) {
       if (
         input.dedupeKey &&

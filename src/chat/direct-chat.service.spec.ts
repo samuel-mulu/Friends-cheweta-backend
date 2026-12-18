@@ -84,7 +84,8 @@ function createHarness(redis: any) {
       return [...latest.values()];
     }),
   };
-  return { service: new DirectChatService(prisma as any, redis), prisma, rows };
+  const push = { toUser: jest.fn() };
+  return { service: new DirectChatService(prisma as any, redis, push as any), prisma, rows, push };
 }
 
 describe('DirectChatService', () => {
@@ -117,6 +118,18 @@ describe('DirectChatService', () => {
     expect(again.duplicate).toBe(true);
     expect(again.message.id).toBe(first.message.id);
     expect(h.rows).toHaveLength(1);
+  });
+
+  it('pushes the message to the recipient once; a retried command pushes nothing', async () => {
+    const commandId = cmd();
+    await h.service.send(A, B, commandId, 'hello');
+    await h.service.send(A, B, commandId, 'hello');
+    expect(h.push.toUser).toHaveBeenCalledTimes(1);
+    expect(h.push.toUser).toHaveBeenCalledWith(
+      B,
+      { kind: 'CHAT_MESSAGE', senderId: A, senderName: 'Abel', text: 'hello' },
+      { key: `chat:${A}:${B}`, seconds: 30 },
+    );
   });
 
   it('rejects messaging yourself, blocked players and empty text', async () => {

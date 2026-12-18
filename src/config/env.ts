@@ -66,6 +66,17 @@ const envSchema = z.object({
   LIVEKIT_URL: z.preprocess(emptyAsUnset, z.string().url().optional()),
   LIVEKIT_API_KEY: z.preprocess(emptyAsUnset, z.string().min(1).optional()),
   LIVEKIT_API_SECRET: z.preprocess(emptyAsUnset, z.string().min(1).optional()),
+
+  /**
+   * Push notifications (Firebase Cloud Messaging), from the project's service
+   * account. All three unset: push is off and phones are still registered.
+   * The key may keep its line breaks as \\n (one line in .env).
+   */
+  FIREBASE_PROJECT_ID: z.preprocess(emptyAsUnset, z.string().min(1).optional()),
+  FIREBASE_CLIENT_EMAIL: z.preprocess(emptyAsUnset, z.string().email().optional()),
+  FIREBASE_PRIVATE_KEY: z.preprocess(emptyAsUnset, z.string().min(1).optional()),
+  /** Firebase calls in flight at once, per server: pushes queue behind them. */
+  PUSH_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(4),
 });
 
 export type AppEnv = z.infer<typeof envSchema> & { TRUST_PROXY_HOPS: number };
@@ -89,6 +100,20 @@ export function validateEnv(config: Record<string, unknown>): AppEnv {
           code: z.ZodIssueCode.custom,
           path: ['LUDO_RULESET_SINCE'],
           message: `is required when LUDO_RULESET=${env.LUDO_RULESET} (the time from which new matches use it)`,
+        });
+      }
+      // Push: the service account is all three keys, or none (push off).
+      const firebase = [
+        env.FIREBASE_PROJECT_ID,
+        env.FIREBASE_CLIENT_EMAIL,
+        env.FIREBASE_PRIVATE_KEY,
+      ];
+      if (firebase.some(Boolean) && !firebase.every(Boolean)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['FIREBASE_PROJECT_ID'],
+          message:
+            'set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY together (or none: push off)',
         });
       }
     })

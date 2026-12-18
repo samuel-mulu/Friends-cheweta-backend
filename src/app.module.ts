@@ -6,6 +6,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { AdminModule } from './admin/admin.module';
 import { RiskModule } from './risk/risk.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { PushModule } from './push/push.module';
 import { MatchHistoryModule } from './match-history/match-history.module';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
@@ -41,6 +42,7 @@ import { WalletModule } from './wallet/wallet.module';
     AuthModule,
     WalletModule,
     NotificationsModule,
+    PushModule,
     MatchHistoryModule,
     RiskModule,
     AuditModule,
