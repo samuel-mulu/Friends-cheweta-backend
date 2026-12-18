@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { AppEnv } from '../../config/env';
-import { LudoRulesetId } from '../../games/ludo/domain/ludo.ruleset';
+import { LudoLiveRulesetId, LudoRulesetId } from '../../games/ludo/domain/ludo.ruleset';
 import { LUDO_YARD_TRIES } from '../../games/ludo/domain/ludo.state';
 
 /**
@@ -11,7 +11,7 @@ import { LUDO_YARD_TRIES } from '../../games/ludo/domain/ludo.state';
 export function ludoRulesetFor(
   config: ConfigService<AppEnv, true> | undefined,
   createdAt: Date,
-): LudoRulesetId {
+): LudoLiveRulesetId {
   const ruleset = config?.get('LUDO_RULESET', { infer: true }) ?? 'LEGACY';
   const since = config?.get('LUDO_RULESET_SINCE', { infer: true });
   if (ruleset === 'LEGACY' || !since) return 'LEGACY';

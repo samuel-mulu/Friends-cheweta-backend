@@ -9,7 +9,7 @@ const MATCH = 'match-1';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** [ruleset]: what the match row stored at creation (null/undefined = older match). */
-async function createHarness(ruleset?: string | null) {
+async function createHarness(ruleset?: string | null, row: Record<string, unknown> = {}) {
   const { redis, cleanup } = await createTestRedis();
   const match = {
     id: MATCH,
@@ -18,6 +18,9 @@ async function createHarness(ruleset?: string | null) {
     rulesVersion: 'LUDO_CLASSIC_V3',
     tokensToWin: 4,
     ruleset: ruleset ?? null,
+    source: 'CHALLENGE',
+    stakeAmountMinor: 1000n,
+    ...row,
     game: { code: 'LUDO' },
     participants: [
       { userId: 'A', seat: 0 },
@@ -564,6 +567,33 @@ describe('LudoRuntimeService: the rule set of new matches (real Redis)', () => {
       } finally {
         await h.cleanup();
       }
+    }
+  });
+
+  it('FIRST_ENTRY_V1 starts only as free practice: any stake or other source is refused', async () => {
+    for (const row of [
+      { source: 'PRACTICE', stakeAmountMinor: 1n },
+      { source: 'CHALLENGE', stakeAmountMinor: 0n },
+      { source: null, stakeAmountMinor: 0n },
+      {},
+    ]) {
+      const h = await createHarness('FIRST_ENTRY_V1', row);
+      try {
+        await expect(h.service.getSnapshot(MATCH, 'A')).rejects.toMatchObject({
+          response: { code: 'LUDO_RULESET_NOT_ALLOWED' },
+        });
+        expect(h.history.saveInitialCheckpoint).not.toHaveBeenCalled();
+      } finally {
+        await h.cleanup();
+      }
+    }
+    const h = await createHarness('FIRST_ENTRY_V1', { source: 'PRACTICE', stakeAmountMinor: 0n });
+    try {
+      const state = await h.service.getSnapshot(MATCH, 'A');
+      expect(state.game.turnRules).toEqual({ ruleset: 'FIRST_ENTRY_V1' });
+      expect(state.game.entryMisses).toEqual({ A: 0, B: 0 });
+    } finally {
+      await h.cleanup();
     }
   });
 

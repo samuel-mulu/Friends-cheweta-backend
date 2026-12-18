@@ -79,4 +79,10 @@ export type LudoGameState = {
    * Absent: LEGACY.
    */
   turnRules?: LudoTurnRules;
+  /**
+   * FIRST_ENTRY_V1 only: missed entry turns (capped) per player who has not
+   * brought out a token yet. A player's key goes away with their first token
+   * out and never comes back, so the protection cannot restart.
+   */
+  entryMisses?: Record<string, number>;
 };

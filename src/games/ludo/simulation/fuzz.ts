@@ -1,6 +1,8 @@
-import { LUDO_RULES_VERSIONS } from '../domain';
+import { FIRST_ENTRY_V1, LUDO_RULESETS, LUDO_RULES_VERSIONS } from '../domain';
 import { AggressiveBot, DefensiveBot, FastBot, LudoBot, MixedBot, RandomBot } from './bots';
 import { replayLudoSimulation, simulateLudoMatch } from './ludo.simulator';
+
+const RULESETS = [...LUDO_RULESETS, FIRST_ENTRY_V1];
 
 type Factory = (seed: number) => LudoBot;
 const factories: Factory[] = [
@@ -35,8 +37,8 @@ for (let index = 0; index < count; index += 1) {
     // Every rules version (including the no-capture and missed-capture types).
     rulesVersion: LUDO_RULES_VERSIONS[index % LUDO_RULES_VERSIONS.length],
     tokensToWin: 1 + (Math.floor(index / 6) % 4),
-    // Both turn rule sets: LEGACY and Rule Set D.
-    ruleset: Math.floor(index / 24) % 2 === 0 ? 'LEGACY' : 'TRADITIONAL',
+    // Every turn rule set, the practice experiment included.
+    ruleset: RULESETS[Math.floor(index / 24) % RULESETS.length],
   });
 
   if (result.winnerOrder.length !== playerCount) throw new Error('FUZZ_INCOMPLETE_RANKING');

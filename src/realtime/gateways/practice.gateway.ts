@@ -35,6 +35,7 @@ export class PracticeGateway {
         dto.rulesVersion,
         dto.players,
         dto.color,
+        dto.ruleset,
       );
       return { ok: true, commandId: dto.commandId, data };
     } catch (error) {

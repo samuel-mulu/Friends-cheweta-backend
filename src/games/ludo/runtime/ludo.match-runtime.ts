@@ -15,6 +15,8 @@ import {
   yardTriesOf,
   isAllInYard,
   LudoBonusReason,
+  FIRST_ENTRY_MAX_MISSES,
+  FIRST_ENTRY_SIX_TICKETS,
 } from '../domain';
 import { LudoEngine, skipsCapture } from '../engine';
 import {
@@ -38,6 +40,7 @@ function cloneGameState(state: LudoGameState): LudoGameState {
     })),
     legalTokenIds: [...state.legalTokenIds],
     winnerOrder: [...state.winnerOrder],
+    ...(state.entryMisses ? { entryMisses: { ...state.entryMisses } } : {}),
   };
 }
 
@@ -245,7 +248,12 @@ export class LudoMatchRuntime {
     const game = this.state.game;
     this.assertPlayingTurn(command.playerId, LudoTurnPhase.WAITING_FOR_ROLL);
 
-    const value = this.dice.roll();
+    const misses = this.entryMissesOf(command.playerId);
+    const sixTickets = misses === undefined ? undefined : FIRST_ENTRY_SIX_TICKETS[misses];
+    const value = sixTickets === undefined ? this.dice.roll() : this.dice.rollEntry(sixTickets);
+    if (game.entryMisses && misses !== undefined && value !== 6) {
+      game.entryMisses[command.playerId] = Math.min(misses + 1, FIRST_ENTRY_MAX_MISSES);
+    }
     game.version += 1;
     game.diceValue = value;
     game.legalTokenIds = [];
@@ -254,6 +262,7 @@ export class LudoMatchRuntime {
       this.event(LudoRuntimeEventType.DICE_ROLLED, {
         playerId: command.playerId,
         diceValue: value,
+        ...(sixTickets === undefined ? {} : { sixTickets }),
       }),
     ];
 
@@ -472,7 +481,22 @@ export class LudoMatchRuntime {
     }
 
     if (game.currentPlayerId === command.playerId) this.advanceTurn(events);
+    else this.refreshLegalMoves(events[0]);
     return events;
+  }
+
+  /**
+   * Someone left while another player is choosing a token: their tokens are
+   * off the board (a blockade may be gone), so the choices are worked out
+   * again and sent with the resignation. Not a new LEGAL_MOVES_READY: the
+   * player's clock keeps running.
+   */
+  private refreshLegalMoves(resigned: LudoRuntimeEvent): void {
+    const game = this.state.game;
+    if (game.turnPhase !== LudoTurnPhase.WAITING_FOR_MOVE) return;
+    if (game.currentPlayerId === null || game.diceValue === null) return;
+    game.legalTokenIds = this.engine.getLegalTokenIds(game, game.currentPlayerId, game.diceValue);
+    resigned.legalMoves = this.engine.previewMoves(game, game.currentPlayerId, game.diceValue);
   }
 
   /**
@@ -523,6 +547,17 @@ export class LudoMatchRuntime {
     if (captured && rules.captureGrantsExtraRoll) reasons.push('CAPTURE');
     if (finished && rules.finishGrantsExtraRoll) reasons.push('HOME');
     return reasons;
+  }
+
+  /**
+   * FIRST_ENTRY_V1: the missed entry turns that set the odds of [playerId]'s
+   * next roll; undefined = a uniform die. Only the roll that opens the turn of
+   * a player who never brought a token out counts. Such a player's only
+   * possible bonus roll follows a six blocked at the entry, hence the six count.
+   */
+  private entryMissesOf(playerId: string): number | undefined {
+    const game = this.state.game;
+    return game.consecutiveSixes === 0 ? game.entryMisses?.[playerId] : undefined;
   }
 
   /** No token of [playerId] is on the board: all in the yard (or finished). */

@@ -36,7 +36,12 @@ class RecordingDiceProvider implements DiceProvider {
   readonly rolls: number[] = [];
   constructor(private readonly inner: DiceProvider) {}
   roll(): number {
-    const value = this.inner.roll();
+    return this.record(this.inner.roll());
+  }
+  rollEntry(sixTickets: number): number {
+    return this.record(this.inner.rollEntry(sixTickets));
+  }
+  private record(value: number): number {
     this.rolls.push(value);
     return value;
   }

@@ -50,6 +50,11 @@ export type LudoRuntimeEvent = {
   version: number;
   playerId?: string;
   diceValue?: number;
+  /**
+   * DICE_ROLLED: this was a FIRST_ENTRY_V1 entry roll, with a six on
+   * [sixTickets] of 600 tickets. Absent: a uniform die.
+   */
+  sixTickets?: number;
   tokenId?: string;
   /**
    * TOKEN_CAPTURED: the captured tokens. PLAYER_FINISHED / PLAYER_RESIGNED:
@@ -60,7 +65,10 @@ export type LudoRuntimeEvent = {
   round?: number;
   candidatePlayerIds?: string[];
   move?: LudoMoveResolution;
-  /** LEGAL_MOVES_READY: where each legal token would land. */
+  /**
+   * LEGAL_MOVES_READY: where each legal token would land. PLAYER_RESIGNED
+   * while someone else is choosing a token: that player's choices now.
+   */
   legalMoves?: LudoMovePreview[];
   /**
    * EXTRA_ROLL_GRANTED for a try in the yard (no six yet, nothing on the

@@ -8,7 +8,7 @@ import { PracticeService } from './practice.service';
 
 const cmd = (n: number) => `00000000-0000-4000-a000-${String(n).padStart(12, '0')}`;
 
-async function harness() {
+async function harness(env?: Record<string, unknown>) {
   const ctx = await createTestRedis();
   let committed: any = null;
   const created: any[] = [];
@@ -52,7 +52,7 @@ async function harness() {
     prisma as any,
     ctx.redis,
     timeouts as any,
-    undefined,
+    env && ({ get: (key: string) => env[key] } as any),
     tables as any,
   );
   return {
@@ -180,6 +180,55 @@ describe('PracticeService', () => {
       resumed: true,
     });
     expect(h.created).toHaveLength(0);
+  });
+
+  describe('the FIRST_ENTRY_V1 experiment', () => {
+    const start = (service: PracticeService, game: 'LUDO' | 'DAMA', ruleset?: 'FIRST_ENTRY_V1') =>
+      service.start('human', 'EASY', cmd(20), 4, game, undefined, 2, undefined, ruleset);
+
+    it('needs both the server switch and the request; then it is a zero-stake practice match', async () => {
+      const on = await harness({ LUDO_FIRST_ENTRY_PRACTICE: true });
+      try {
+        await start(on.service, 'LUDO', 'FIRST_ENTRY_V1');
+        expect(on.created[0]).toMatchObject({
+          ruleset: 'FIRST_ENTRY_V1',
+          source: 'PRACTICE',
+          stakeAmountMinor: 0n,
+        });
+      } finally {
+        await on.cleanup();
+      }
+    });
+
+    it('switch on, not asked for: the live rules', async () => {
+      const on = await harness({ LUDO_FIRST_ENTRY_PRACTICE: true });
+      try {
+        await start(on.service, 'LUDO');
+        expect(on.created[0].ruleset).toBe('LEGACY');
+      } finally {
+        await on.cleanup();
+      }
+    });
+
+    it('asked for while the switch is off (or for another game): refused, no match', async () => {
+      const on = await harness({ LUDO_FIRST_ENTRY_PRACTICE: true });
+      const off = await harness({ LUDO_FIRST_ENTRY_PRACTICE: false });
+      try {
+        for (const attempt of [
+          start(h.service, 'LUDO', 'FIRST_ENTRY_V1'),
+          start(off.service, 'LUDO', 'FIRST_ENTRY_V1'),
+          start(on.service, 'DAMA', 'FIRST_ENTRY_V1'),
+        ]) {
+          await expect(attempt).rejects.toMatchObject({
+            response: { code: 'LUDO_RULESET_NOT_AVAILABLE' },
+          });
+        }
+        expect([...h.created, ...off.created, ...on.created]).toHaveLength(0);
+      } finally {
+        await on.cleanup();
+        await off.cleanup();
+      }
+    });
   });
 
   it('refuses while a paid match is in progress', async () => {

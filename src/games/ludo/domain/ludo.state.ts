@@ -1,6 +1,6 @@
 import { LUDO_BASE_PROGRESS } from './ludo.board';
 import { LUDO_COLORS, colorWishesFit, isLudoColor } from './ludo.colors';
-import { LudoRulesetId } from './ludo.ruleset';
+import { FIRST_ENTRY_V1, LudoRulesetId } from './ludo.ruleset';
 import { LUDO_CLASSIC_V3, LudoRulesVersion } from './ludo.rules';
 import {
   LudoColor,
@@ -84,7 +84,7 @@ export function createInitialLudoState(
     given.every(isLudoColor) &&
     colorWishesFit(given, userIds.length);
   const colors = agreed ? (given as LudoColor[]) : colorsForPlayerCount(userIds.length);
-  const traditional = options.ruleset === 'TRADITIONAL';
+  const ruleset = options.ruleset ?? 'LEGACY';
   const unordered: LudoPlayerState[] = userIds.map((userId, playerIndex) => {
     const color = colors[playerIndex];
     return {
@@ -119,9 +119,12 @@ export function createInitialLudoState(
     legalTokenIds: [],
     winnerOrder: [],
     tokensToWin,
-    // TRADITIONAL: one normal roll per turn, also while all tokens are in the yard.
-    yardTries: traditional ? 1 : LUDO_YARD_TRIES,
+    // All but LEGACY: one normal roll per turn, also while all tokens are in the yard.
+    yardTries: ruleset === 'LEGACY' ? LUDO_YARD_TRIES : 1,
     yardMisses: 0,
-    ...(traditional ? { turnRules: { ruleset: 'TRADITIONAL' as const } } : {}),
+    ...(ruleset === 'LEGACY' ? {} : { turnRules: { ruleset } }),
+    ...(ruleset === FIRST_ENTRY_V1
+      ? { entryMisses: Object.fromEntries(players.map((player) => [player.userId, 0])) }
+      : {}),
   };
 }

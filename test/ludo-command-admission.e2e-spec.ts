@@ -136,7 +136,7 @@ describeDb('Ludo command admission on PostgreSQL and Redis', () => {
     for (const client of redisConnections) if (client.isOpen) await client.quit();
   });
 
-  async function fixture() {
+  async function fixture(ruleset = 'TRADITIONAL') {
     const [a, b] = [randomUUID(), randomUUID()];
     userIds.push(a, b);
     await prisma.user.createMany({
@@ -154,7 +154,7 @@ describeDb('Ludo command admission on PostgreSQL and Redis', () => {
         status: 'READY',
         source: 'PRACTICE',
         rulesVersion: 'LUDO_CLASSIC_V3',
-        ruleset: 'TRADITIONAL',
+        ruleset,
         tokensToWin: 1,
         stakeAmountMinor: 0,
         platformFeeBps: 0,
@@ -458,5 +458,120 @@ describeDb('Ludo command admission on PostgreSQL and Redis', () => {
       events: [],
     });
     expect((await restarted.getSnapshot(id, a)).game.winnerOrder[0]).toBe(a);
+  });
+
+  describe('FIRST_ENTRY_V1: the entry roll and its counter are one durable fact', () => {
+    /** A FIRST_ENTRY_V1 match past its starting rolls: [a] to roll, nobody has missed. */
+    async function playing() {
+      const { id, a, b } = await fixture('FIRST_ENTRY_V1');
+      jest
+        .spyOn(CryptoDiceProvider.prototype, 'roll')
+        .mockReturnValueOnce(6)
+        .mockReturnValueOnce(1);
+      await runtime.execute(start(id, a, 0));
+      const { version } = await runtime.execute(start(id, b, 1));
+      const entry = jest.spyOn(CryptoDiceProvider.prototype, 'rollEntry');
+      const roll: Command = {
+        matchId: id,
+        playerId: a,
+        expectedVersion: version,
+        type: 'ROLL_DICE',
+        commandId: randomUUID(),
+      };
+      return { id, a, b, entry, roll };
+    }
+    const checkpoint = (matchId: string) =>
+      prisma.matchCheckpoint.findUniqueOrThrow({ where: { matchId } });
+
+    it('concurrent and repeated commands, cache loss and a reconnect: one roll, one miss', async () => {
+      const { id, a, b, entry, roll } = await playing();
+      entry.mockReturnValue(4);
+      const other = coldRuntime();
+      const results = await Promise.all([
+        runtime.execute(roll),
+        other.execute(roll),
+        runtime.execute(roll),
+      ]);
+      expect(results.filter((result) => !result.duplicate)).toHaveLength(1);
+      await loseMatchCache(id); // Redis restarted empty
+      const restarted = coldRuntime();
+      expect(await restarted.execute(roll)).toMatchObject({ duplicate: true, events: [] });
+      await expect(
+        restarted.execute({ ...roll, expectedVersion: roll.expectedVersion + 1 }),
+      ).rejects.toThrow('COMMAND_ID_REUSE');
+
+      const socket = await connect(b);
+      expect(await socket.timeout(5000).emitWithAck('match:join', { matchId: id })).toMatchObject({
+        ok: true,
+        state: {
+          game: {
+            currentPlayerId: b,
+            turnRules: { ruleset: 'FIRST_ENTRY_V1' },
+            entryMisses: { [a]: 1, [b]: 0 },
+          },
+        },
+      });
+      expect(entry.mock.calls).toEqual([[100]]);
+      expect((await checkpoint(id)).state).toMatchObject({ game: { entryMisses: { [a]: 1 } } });
+      const replay = await history.replay(id, { id: a, role: UserRole.PLAYER });
+      const rolls = replay.events.filter((event) => event.type === 'DICE_ROLLED');
+      expect(rolls).toHaveLength(1);
+      expect(rolls[0]).toMatchObject({ payload: { diceValue: 4, sixTickets: 100 } });
+    });
+
+    it('a refused save keeps the staged face and counts the miss once after recovery', async () => {
+      const { id, a, b, entry, roll } = await playing();
+      entry.mockReturnValue(5);
+      jest
+        .spyOn(history, 'persistExecution')
+        .mockRejectedValueOnce(new Error('PostgreSQL is away'));
+      await expect(runtime.execute(roll)).rejects.toMatchObject({
+        response: { code: 'MATCH_SAVE_PENDING' },
+      });
+      expect((await checkpoint(id)).state).toMatchObject({ game: { entryMisses: { [a]: 0 } } });
+
+      const restarted = coldRuntime();
+      const state = await restarted.getSnapshot(id, b);
+      expect(state.game.entryMisses).toEqual({ [a]: 1, [b]: 0 });
+      expect(await restarted.execute(roll)).toMatchObject({ duplicate: true });
+      expect(entry).toHaveBeenCalledTimes(1);
+      expect(await store.getPending(id)).toEqual([]);
+    });
+
+    it('the first token out ends the protection durably', async () => {
+      const { id, a, b, entry, roll } = await playing();
+      entry.mockReturnValue(6);
+      const six = await runtime.execute(roll);
+      const move: Command = {
+        ...roll,
+        type: 'MOVE_TOKEN',
+        commandId: randomUUID(),
+        expectedVersion: six.version,
+        tokenId: six.state.game.legalTokenIds[0],
+      };
+      await runtime.execute(move);
+      await loseMatchCache(id);
+      const restarted = coldRuntime();
+      expect((await restarted.getSnapshot(id, a)).game.entryMisses).toEqual({ [b]: 0 });
+      const uniform = jest.spyOn(CryptoDiceProvider.prototype, 'roll').mockReturnValueOnce(2);
+      const before = uniform.mock.calls.length;
+      const next = await restarted.execute({
+        ...roll,
+        commandId: randomUUID(),
+        expectedVersion: six.version + 1,
+      });
+      expect(next.events[0]).not.toHaveProperty('sixTickets');
+      expect(uniform.mock.calls.length - before).toBe(1);
+      expect(entry).toHaveBeenCalledTimes(1);
+    });
+
+    it('a FIRST_ENTRY_V1 row with a stake never starts', async () => {
+      const { id, a } = await fixture('FIRST_ENTRY_V1');
+      await prisma.match.update({ where: { id }, data: { stakeAmountMinor: 100 } });
+      await expect(runtime.getSnapshot(id, a)).rejects.toMatchObject({
+        response: { code: 'LUDO_RULESET_NOT_ALLOWED' },
+      });
+      expect(await prisma.matchCheckpoint.count({ where: { matchId: id } })).toBe(0);
+    });
   });
 });

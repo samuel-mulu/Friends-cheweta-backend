@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppEnv } from '../config/env';
+import { FIRST_ENTRY_V1, LudoRulesetId } from '../games/ludo/domain/ludo.ruleset';
 import { ludoRulesetFor } from '../realtime/ludo/ludo-ruleset.config';
 import { COMMITTED_MATCH_STATUSES } from '../common/match-status';
 import { normalizeEthiopianPhone } from '../common/utils/phone.util';
@@ -72,7 +73,19 @@ export class PracticeService {
     players = 2,
     /** Ludo only: the colour I want; absent = random. Bots take the rest. */
     color?: string,
+    /** Ludo only: the experimental rule set asked for; absent = the live rules. */
+    requestedRuleset?: typeof FIRST_ENTRY_V1,
   ): Promise<PracticeStartResult> {
+    // Never a silent fallback: whoever asked for these odds must not get others.
+    if (
+      requestedRuleset &&
+      (game !== 'LUDO' || !this.config?.get('LUDO_FIRST_ENTRY_PRACTICE', { infer: true }))
+    ) {
+      throw new ConflictException({
+        code: 'LUDO_RULESET_NOT_AVAILABLE',
+        message: 'This Ludo test is not open now.',
+      });
+    }
     if (players !== 2 && !PRACTICE_MULTI_GAMES.includes(game)) {
       throw new ConflictException({
         code: 'PRACTICE_PLAYERS_NOT_SUPPORTED',
@@ -214,7 +227,7 @@ export class PracticeService {
           tokensToWin,
           colors,
           // Practice plays the rules live matches get now, fixed for this match.
-          game === 'LUDO' ? ludoRulesetFor(this.config, new Date()) : null,
+          game === 'LUDO' ? (requestedRuleset ?? ludoRulesetFor(this.config, new Date())) : null,
         );
         for (const botId of botIds) await this.joins.markJoined(match.id, botId); // bots are always "in the room"
         const result: PracticeStartResult = {
@@ -242,7 +255,7 @@ export class PracticeService {
     rulesVersion: string,
     tokensToWin: number,
     colors?: string[],
-    ruleset: string | null = null,
+    ruleset: LudoRulesetId | null = null,
   ) {
     return createPracticeMatch(this.prisma, {
       playerIds: [userId, ...botIds],

@@ -28,3 +28,31 @@ describe('LUDO_RULESET', () => {
     );
   });
 });
+
+describe('LUDO_FIRST_ENTRY_PRACTICE (practice experiment)', () => {
+  it('is off by default and when empty; only true or false is accepted', () => {
+    expect(validateEnv({ ...BASE }).LUDO_FIRST_ENTRY_PRACTICE).toBe(false);
+    for (const [value, on] of [
+      ['', false],
+      ['false', false],
+      ['true', true],
+    ] as const) {
+      expect(
+        validateEnv({ ...BASE, LUDO_FIRST_ENTRY_PRACTICE: value }).LUDO_FIRST_ENTRY_PRACTICE,
+      ).toBe(on);
+    }
+    expect(() => validateEnv({ ...BASE, LUDO_FIRST_ENTRY_PRACTICE: 'yes' })).toThrow(
+      /LUDO_FIRST_ENTRY_PRACTICE/,
+    );
+  });
+
+  it('live matches can never be configured with the experiment', () => {
+    expect(() =>
+      validateEnv({
+        ...BASE,
+        LUDO_RULESET: 'FIRST_ENTRY_V1',
+        LUDO_RULESET_SINCE: '2026-12-10T00:00:00Z',
+      }),
+    ).toThrow(/LUDO_RULESET/);
+  });
+});

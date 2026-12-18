@@ -71,3 +71,57 @@ describe('MatchCreationService retries', () => {
     expect(options.isolationLevel).toBe('Serializable');
   });
 });
+
+describe('MatchCreationService: the rule set of a match for money', () => {
+  it('never the practice experiment, whatever its switch says', async () => {
+    for (const LUDO_RULESET of ['LEGACY', 'TRADITIONAL']) {
+      const env: Record<string, unknown> = {
+        LUDO_RULESET,
+        LUDO_RULESET_SINCE: new Date('2026-01-01'),
+        LUDO_FIRST_ENTRY_PRACTICE: true,
+      };
+      const stop = new Error('created');
+      const create = jest.fn((_args: { data: { ruleset: string; stakeAmountMinor: bigint } }) => {
+        throw stop;
+      });
+      const tx = {
+        gameMode: {
+          findUnique: async () => ({
+            id: 'm',
+            gameId: 'ludo',
+            enabled: true,
+            playerCount: 2,
+            rulesVersion: 'LUDO_CLASSIC_V3',
+            stakeAmountMinor: 1000n,
+            platformFeeBps: 500,
+            game: { code: 'LUDO', enabled: true },
+          }),
+        },
+        match: { create },
+      };
+      const service = new MatchCreationService(
+        {
+          match: { findUnique: async () => null },
+          $transaction: async (work: (client: unknown) => unknown) => work(tx),
+        } as any,
+        {} as any,
+        { get: (key: string) => env[key] } as any,
+      );
+      // Who may play is covered elsewhere; here only what is written counts.
+      jest.spyOn(service as any, 'assertPlayersEligible').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'assertNoActiveMatch').mockResolvedValue(undefined);
+      await expect(
+        service.createSecuredMatch({
+          gameModeId: 'm',
+          playerIds: ['A', 'B'],
+          challengeId: 'c1',
+          source: 'CHALLENGE',
+        }),
+      ).rejects.toBe(stop);
+      expect(create.mock.calls[0][0].data).toMatchObject({
+        ruleset: LUDO_RULESET,
+        stakeAmountMinor: 1000n,
+      });
+    }
+  });
+});

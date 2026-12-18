@@ -48,6 +48,14 @@ const envSchema = z.object({
    * created, the same on every server and at any later time.
    */
   LUDO_RULESET_SINCE: z.preprocess(emptyAsUnset, z.coerce.date().optional()),
+  /**
+   * Experiment, off by default: lets free practice matches that ask for it use
+   * the FIRST_ENTRY_V1 rule set (docs/LUDO-FIRST-ENTRY-V1.md). Never affects
+   * matches for money. Turning it off only stops new ones.
+   */
+  LUDO_FIRST_ENTRY_PRACTICE: z
+    .preprocess(emptyAsUnset, z.enum(['true', 'false']).default('false'))
+    .transform((value) => value === 'true'),
   /** Abandoned CREATED/WAITING matches older than matchmaking queue TTL are cancelled/refunded. */
   PREMATCH_ORPHAN_TIMEOUT_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
 
