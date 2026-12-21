@@ -1,4 +1,3 @@
-import type { LudoRulesetId } from '../domain/ludo.ruleset';
 import { DiceProvider, FixedDiceProvider, SeededDiceProvider } from '../dice';
 import {
   LudoGameState,
@@ -21,8 +20,6 @@ export type LudoSimulationResult = {
   matchId: string;
   rulesVersion: LudoRulesVersion;
   tokensToWin: number;
-  /** The turn rule set the match was simulated with (default LEGACY). */
-  ruleset?: LudoRulesetId;
   playerIds: string[];
   winnerOrder: string[];
   finalState: LudoGameState;
@@ -37,9 +34,6 @@ class RecordingDiceProvider implements DiceProvider {
   constructor(private readonly inner: DiceProvider) {}
   roll(): number {
     return this.record(this.inner.roll());
-  }
-  rollEntry(sixTickets: number): number {
-    return this.record(this.inner.rollEntry(sixTickets));
   }
   private record(value: number): number {
     this.rolls.push(value);
@@ -69,7 +63,6 @@ export function simulateLudoMatch(options: {
   maxCommands?: number;
   rulesVersion?: LudoRulesVersion;
   tokensToWin?: number;
-  ruleset?: LudoRulesetId;
 }): LudoSimulationResult {
   const rulesVersion = options.rulesVersion ?? 'LUDO_CLASSIC_V3';
   const tokensToWin = options.tokensToWin ?? 4;
@@ -82,10 +75,7 @@ export function simulateLudoMatch(options: {
     recordingDice,
     undefined,
     rulesVersion,
-    {
-      tokensToWin,
-      ruleset: options.ruleset,
-    },
+    { tokensToWin },
   );
   const engine = new LudoEngine();
   const transcript: ReplayAction[] = [];
@@ -160,7 +150,6 @@ export function simulateLudoMatch(options: {
     matchId: options.matchId,
     rulesVersion,
     tokensToWin,
-    ...(options.ruleset ? { ruleset: options.ruleset } : {}),
     playerIds: [...options.playerIds],
     winnerOrder: [...final.winnerOrder],
     finalState: final,
@@ -178,7 +167,7 @@ export function replayLudoSimulation(result: LudoSimulationResult): void {
     new FixedDiceProvider(result.diceRolls),
     undefined,
     result.rulesVersion,
-    { tokensToWin: result.tokensToWin, ruleset: result.ruleset },
+    { tokensToWin: result.tokensToWin },
   );
 
   for (const action of result.transcript) {

@@ -8,7 +8,6 @@ import {
   toGlobalTrackIndex,
 } from './ludo.board';
 import { LUDO_CLASSIC_V3, isLudoRulesVersion, rulesFor } from './ludo.rules';
-import { FIRST_ENTRY_MAX_MISSES, FIRST_ENTRY_V1 } from './ludo.ruleset';
 import { isValidTokensToWin } from './ludo.state';
 import { LudoGameState, LudoTokenState } from './ludo.types';
 
@@ -49,19 +48,6 @@ export function assertValidLudoState(state: LudoGameState): void {
       if (!valid) throw new Error(`Invalid token state/progress for ${token.id}.`);
       if (token.progress > board.finish) throw new Error('Token overshot finish.');
     }
-  }
-
-  // First-entry protection: only under its rule set, only before a first token out.
-  if ((state.turnRules?.ruleset === FIRST_ENTRY_V1) !== (state.entryMisses !== undefined)) {
-    throw new Error('Entry misses do not match the rule set.');
-  }
-  for (const [userId, misses] of Object.entries(state.entryMisses ?? {})) {
-    const player = state.players.find((item) => item.userId === userId);
-    if (!player) throw new Error('Entry misses for an unknown player.');
-    if (!Number.isInteger(misses) || misses < 0 || misses > FIRST_ENTRY_MAX_MISSES)
-      throw new Error('Invalid entry misses.');
-    if (player.tokens.some((token) => token.state !== LudoTokenState.BASE))
-      throw new Error('Entry misses for a player who already entered.');
   }
 
   // Shared-track occupancy must be reachable under the match's rules. With

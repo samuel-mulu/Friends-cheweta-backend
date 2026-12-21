@@ -1,6 +1,5 @@
 import { LUDO_BASE_PROGRESS } from './ludo.board';
 import { LUDO_COLORS, colorWishesFit, isLudoColor } from './ludo.colors';
-import { FIRST_ENTRY_V1, LudoRulesetId } from './ludo.ruleset';
 import { LUDO_CLASSIC_V3, LudoRulesVersion } from './ludo.rules';
 import {
   LudoColor,
@@ -11,13 +10,13 @@ import {
   LudoTurnPhase,
 } from './ludo.types';
 
-/** LEGACY rules: rolls per turn while all tokens are in the yard. */
-export const LUDO_YARD_TRIES = 3;
-
-/** Rolls per turn in the yard; old states without the field had one. */
-export function yardTriesOf(state: Pick<LudoGameState, 'yardTries'>): number {
-  return state.yardTries ?? 1;
-}
+/**
+ * Written to `Match.ruleset` for every new Ludo match, for audit only: these
+ * are the only turn rules the engine plays (one normal roll per turn, only a
+ * six brings a token out). Rows from before December 2026 may hold LEGACY
+ * (three yard tries) or nothing; they no longer select any gameplay.
+ */
+export const LUDO_TURN_RULES = 'TRADITIONAL';
 
 /** No unfinished token on the board, at least one still in the yard (finished ones don't count). */
 export function isAllInYard(player: Pick<LudoPlayerState, 'tokens'>): boolean {
@@ -51,8 +50,6 @@ export type LudoMatchOptions = {
    * classic seat order (older matches).
    */
   colors?: readonly (string | null | undefined)[];
-  /** The rule set the match is created with (default LEGACY). */
-  ruleset?: LudoRulesetId;
 };
 
 /** The classic colours by seat (matches from before colours were stored). */
@@ -84,7 +81,6 @@ export function createInitialLudoState(
     given.every(isLudoColor) &&
     colorWishesFit(given, userIds.length);
   const colors = agreed ? (given as LudoColor[]) : colorsForPlayerCount(userIds.length);
-  const ruleset = options.ruleset ?? 'LEGACY';
   const unordered: LudoPlayerState[] = userIds.map((userId, playerIndex) => {
     const color = colors[playerIndex];
     return {
@@ -119,12 +115,5 @@ export function createInitialLudoState(
     legalTokenIds: [],
     winnerOrder: [],
     tokensToWin,
-    // All but LEGACY: one normal roll per turn, also while all tokens are in the yard.
-    yardTries: ruleset === 'LEGACY' ? LUDO_YARD_TRIES : 1,
-    yardMisses: 0,
-    ...(ruleset === 'LEGACY' ? {} : { turnRules: { ruleset } }),
-    ...(ruleset === FIRST_ENTRY_V1
-      ? { entryMisses: Object.fromEntries(players.map((player) => [player.userId, 0])) }
-      : {}),
   };
 }

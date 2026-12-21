@@ -534,66 +534,20 @@ describe('LudoRuntimeService on the shared turn-game runtime (real Redis)', () =
   });
 });
 
-describe('LudoRuntimeService: the rule set of new matches (real Redis)', () => {
-  it('a match stored as TRADITIONAL at creation plays TRADITIONAL', async () => {
-    const h = await createHarness('TRADITIONAL');
-    try {
-      const state = await h.service.getSnapshot(MATCH, 'A');
-      expect(state.game.turnRules).toEqual({ ruleset: 'TRADITIONAL' });
-      expect(state.game.yardTries).toBe(1);
-    } finally {
-      await h.cleanup();
-    }
-  });
-
-  it('a match stored as LEGACY keeps the current rules', async () => {
-    const h = await createHarness();
-    try {
-      const state = await h.service.getSnapshot(MATCH, 'A');
-      expect(state.game.turnRules).toBeUndefined();
-      expect(state.game.yardTries).toBe(3);
-    } finally {
-      await h.cleanup();
-    }
-  });
-
-  it('an older match (no stored rule set) is LEGACY; unknown stored values too', async () => {
-    for (const stored of [null, 'D', 'Z']) {
+describe('LudoRuntimeService: the rules of new matches (real Redis)', () => {
+  it('every new match plays one roll per turn, whatever its row stored', async () => {
+    for (const stored of [null, 'LEGACY', 'TRADITIONAL', 'FIRST_ENTRY_V1', 'Z']) {
       const h = await createHarness(stored);
       try {
         const state = await h.service.getSnapshot(MATCH, 'A');
-        expect(state.game.turnRules).toBeUndefined();
-        expect(state.game.yardTries).toBe(3);
+        expect(state.game.yardTries).toBeUndefined();
+        expect(state.game).not.toHaveProperty('entryMisses');
+        expect(state.game.players.every((p) => p.tokens.every((t) => t.state === 'BASE'))).toBe(
+          true,
+        );
       } finally {
         await h.cleanup();
       }
-    }
-  });
-
-  it('FIRST_ENTRY_V1 starts only as free practice: any stake or other source is refused', async () => {
-    for (const row of [
-      { source: 'PRACTICE', stakeAmountMinor: 1n },
-      { source: 'CHALLENGE', stakeAmountMinor: 0n },
-      { source: null, stakeAmountMinor: 0n },
-      {},
-    ]) {
-      const h = await createHarness('FIRST_ENTRY_V1', row);
-      try {
-        await expect(h.service.getSnapshot(MATCH, 'A')).rejects.toMatchObject({
-          response: { code: 'LUDO_RULESET_NOT_ALLOWED' },
-        });
-        expect(h.history.saveInitialCheckpoint).not.toHaveBeenCalled();
-      } finally {
-        await h.cleanup();
-      }
-    }
-    const h = await createHarness('FIRST_ENTRY_V1', { source: 'PRACTICE', stakeAmountMinor: 0n });
-    try {
-      const state = await h.service.getSnapshot(MATCH, 'A');
-      expect(state.game.turnRules).toEqual({ ruleset: 'FIRST_ENTRY_V1' });
-      expect(state.game.entryMisses).toEqual({ A: 0, B: 0 });
-    } finally {
-      await h.cleanup();
     }
   });
 

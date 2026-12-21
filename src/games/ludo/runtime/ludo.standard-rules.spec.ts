@@ -10,10 +10,11 @@ import { LudoMatchRuntime, LudoRuntimeEvent, LudoRuntimeEventType as T } from '.
 import { HeuristicBot, RandomBot, replayLudoSimulation, simulateLudoMatch } from '../simulation';
 import { chooseTimeoutMove } from '../../../realtime/timeout/timeout-move-chooser';
 import { decideBotAction } from '../../../practice/bot-driver.service';
-import { LUDO_GAME } from '../../../realtime/ludo/ludo.definition';
+import { LUDO_GAME, previewLudoMoves } from '../../../realtime/ludo/ludo.definition';
 
 /**
- * TRADITIONAL rule set (classic Ludo, one roll per turn) on the real runtime
+ * The standard Ludo rules, the only ones new matches are played with (one
+ * normal roll per turn, only a six brings a token out), on the real runtime
  * with fixed dice. Colours: 2 players = red (p1) / yellow (p2); 3 = red /
  * green / yellow; 4 = red / green / yellow / blue. Red starts at global
  * square 0, green 13, yellow 26, blue 39; a token's global square is
@@ -24,7 +25,6 @@ type Setup = {
   players?: number;
   rules?: LudoRulesVersion;
   goal?: number;
-  ruleset?: 'TRADITIONAL' | 'LEGACY';
   tokens?: Record<string, Pos[]>;
   starter?: string;
   dice: number[];
@@ -41,7 +41,7 @@ function setup(o: Setup): LudoMatchRuntime {
     new FixedDiceProvider(ids.map((id) => (id === starter ? 6 : 1))),
     undefined,
     o.rules ?? 'LUDO_CLASSIC_V3',
-    { tokensToWin: o.goal ?? 4, ruleset: o.ruleset ?? 'TRADITIONAL' },
+    { tokensToWin: o.goal ?? 4 },
   );
   for (const id of ids) {
     start.execute({
@@ -89,42 +89,53 @@ const move = (rt: LudoMatchRuntime, tokenId: string) =>
 const extraRolls = (events: LudoRuntimeEvent[]) =>
   events.filter((e) => e.type === T.EXTRA_ROLL_GRANTED);
 
-describe('TRADITIONAL: the match stores its rules', () => {
-  it('a new match stores the rule set, one roll per turn, every token in the yard', () => {
-    const g = createInitialLudoState('m1', ['p1', 'p2'], 'LUDO_CLASSIC_V3', {
-      ruleset: 'TRADITIONAL',
-    });
-    expect(g.turnRules).toEqual({ ruleset: 'TRADITIONAL' });
-    expect(g.yardTries).toBe(1);
-    expect(g.players.every((p) => p.tokens.every((t) => t.state === 'BASE'))).toBe(true);
-  });
+const noYardTry = (events: LudoRuntimeEvent[]) =>
+  expect(events.filter((e) => e.type === T.EXTRA_ROLL_GRANTED || e.reason === 'YARD_TRY')).toEqual(
+    [],
+  );
 
-  it('without a rule set (LEGACY) the three yard tries stay', () => {
-    const g = createInitialLudoState('m1', ['p1', 'p2'], 'LUDO_CLASSIC_V3');
-    expect(g.turnRules).toBeUndefined();
-    expect(g.yardTries).toBe(3);
-  });
-
-  it('the Ludo definition passes the rule set through and ignores unknown values', () => {
-    const t = LUDO_GAME.create('m1', ['p1', 'p2'], 'LUDO_CLASSIC_V3', { ruleset: 'TRADITIONAL' });
-    expect(t.game.turnRules).toEqual({ ruleset: 'TRADITIONAL' });
-    for (const ruleset of ['D', 'Z', undefined]) {
-      const other = LUDO_GAME.create('m1', ['p1', 'p2'], 'LUDO_CLASSIC_V3', { ruleset });
-      expect(other.game.turnRules).toBeUndefined();
-      expect(other.game.yardTries).toBe(3);
+describe('Standard: a new match', () => {
+  it('starts with every token in the yard and no yard tries, without any Ludo setting', () => {
+    for (const g of [
+      createInitialLudoState('m1', ['p1', 'p2'], 'LUDO_CLASSIC_V3'),
+      LUDO_GAME.create('m1', ['p1', 'p2', 'p3'], 'LUDO_NO_CAPTURE_V1', {}).game,
+    ]) {
+      expect(g.yardTries).toBeUndefined();
+      expect(g.yardMisses).toBeUndefined();
+      expect(g.players.every((p) => p.tokens.every((t) => t.state === 'BASE'))).toBe(true);
     }
   });
 
-  it('the rules survive a restore (reconnect, recovery)', () => {
+  it('keeps one roll per turn after a restore (reconnect, recovery)', () => {
     const rt = setup({ dice: [3] });
-    const restored = LudoMatchRuntime.restore(rt.getState(), new FixedDiceProvider([3]));
-    expect(game(restored).turnRules).toEqual({ ruleset: 'TRADITIONAL' });
-    roll(restored);
+    const restored = LudoMatchRuntime.restore(
+      JSON.parse(JSON.stringify(rt.getState())),
+      new FixedDiceProvider([3]),
+    );
+    noYardTry(roll(restored));
     expect(game(restored).currentPlayerId).toBe('p2');
   });
 });
 
-describe('TRADITIONAL: entering and one roll per turn', () => {
+describe.each(VARIANTS)('Standard, %s: A rolls 2, B rolls 5, A rolls 3', (rules) => {
+  it.each([2, 3, 4])('%i players, goals 1 to 4: every miss passes the turn at once', (players) => {
+    const order = ['p1', 'p2', 'p3', 'p4'].slice(0, players);
+    for (const goal of [1, 2, 3, 4]) {
+      const rt = setup({ rules, players, goal, dice: [2, 5, 3, 4, 1, 2] });
+      const seen: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const who = game(rt).currentPlayerId!;
+        seen.push(who);
+        const events = roll(rt);
+        noYardTry(events);
+        expect(types(events)).toEqual([T.DICE_ROLLED, T.NO_LEGAL_MOVE, T.TURN_STARTED]);
+      }
+      expect(seen).toEqual([0, 1, 2, 3, 4, 5].map((i) => order[i % players]));
+    }
+  });
+});
+
+describe('Standard: entering and one roll per turn', () => {
   it.each([1, 2, 3, 4, 5])(
     'a %i never brings a token out, and the turn passes at once',
     (value) => {
@@ -185,7 +196,7 @@ describe('TRADITIONAL: entering and one roll per turn', () => {
   });
 });
 
-describe('TRADITIONAL: extra rolls', () => {
+describe('Standard: extra rolls', () => {
   it('the first and the second six both earn a roll; the third six ends the turn', () => {
     const rt = setup({ tokens: { p1: [10] }, dice: [6, 6, 6] });
     roll(rt);
@@ -305,7 +316,7 @@ describe('TRADITIONAL: extra rolls', () => {
   });
 });
 
-describe('TRADITIONAL: bots and timeouts follow the same rules', () => {
+describe('Standard: bots and timeouts follow the same rules', () => {
   it('timeout auto-play and bots pick a legal move after a six', () => {
     const rt = setup({ dice: [6] });
     roll(rt);
@@ -323,7 +334,7 @@ describe('TRADITIONAL: bots and timeouts follow the same rules', () => {
   });
 });
 
-describe.each(VARIANTS)('TRADITIONAL, %s', (rules) => {
+describe.each(VARIANTS)('Standard, %s', (rules) => {
   it.each([2, 3, 4])(
     '%i players, goals 1 to 4: a 1 passes, a six enters with a roll',
     (players) => {
@@ -358,44 +369,63 @@ describe.each(VARIANTS)('TRADITIONAL, %s', (rules) => {
           dice: new SeededDiceProvider(`seed-${rules}-${players}-${goal}`),
           rulesVersion: rules,
           tokensToWin: goal,
-          ruleset: 'TRADITIONAL',
         });
         expect(result.finalState.phase).toBe(LudoMatchPhase.FINISHED);
-        expect(result.finalState.turnRules).toEqual({ ruleset: 'TRADITIONAL' });
+        expect(result.finalState.yardTries).toBeUndefined();
         expect(() => replayLudoSimulation(result)).not.toThrow();
       }
     },
   );
 });
 
-describe('LEGACY is unchanged', () => {
-  it('three yard tries, a 1 never enters', () => {
-    const rt = setup({ ruleset: 'LEGACY', dice: [1, 1, 1] });
-    roll(rt);
-    roll(rt);
-    expect(game(rt).currentPlayerId).toBe('p1');
-    roll(rt);
-    expect(game(rt).currentPlayerId).toBe('p2');
+describe('Standard: all remaining tokens back in the yard', () => {
+  it('a player whose only token on the board is captured gets one roll, then the turn passes', () => {
+    // Red's token on square 5; yellow (p2) at progress 29 = square 3 rolls 2 and captures it.
+    const rt = setup({ starter: 'p2', tokens: { p1: [5], p2: [29] }, dice: [2, 1, 2] });
+    const capture = roll(rt);
+    expect(types(capture)).toContain(T.TOKEN_CAPTURED);
     expect(player(rt, 'p1').tokens.every((t) => t.state === LudoTokenState.BASE)).toBe(true);
+    roll(rt); // yellow's capture bonus: 1, its only move is played
+    expect(game(rt).currentPlayerId).toBe('p1');
+    const miss = roll(rt);
+    noYardTry(miss);
+    expect(game(rt).currentPlayerId).toBe('p2');
   });
+});
 
-  it('chained six bonuses and the third-six penalty', () => {
-    const rt = setup({ ruleset: 'LEGACY', tokens: { p1: [10] }, dice: [6, 6, 6] });
+describe('a resignation while someone else is choosing a token', () => {
+  // Red 1/10/20, two green at 42 (square 3: a blockade), yellow in the yard; red rolled 3.
+  const choosing = () => {
+    const rt = setup({ players: 3, tokens: { p1: [1, 10, 20], p2: [42, 42] }, dice: [3] });
     roll(rt);
+    expect(game(rt).legalTokenIds).toEqual(['RED-2', 'RED-3']);
+    return rt;
+  };
+  const resign = (rt: LudoMatchRuntime, playerId: string) =>
+    rt.execute({ type: 'RESIGN', commandId: 'q', playerId, expectedVersion: game(rt).version })
+      .events;
+
+  it('the blockade is gone, so the choices, the previews and the move agree', () => {
+    const rt = choosing();
+    const events = resign(rt, 'p2');
+    expect(types(events)).toEqual([T.PLAYER_RESIGNED]); // no new clock
+    expect(game(rt)).toMatchObject({
+      currentPlayerId: 'p1',
+      turnPhase: LudoTurnPhase.WAITING_FOR_MOVE,
+      diceValue: 3,
+      legalTokenIds: ['RED-1', 'RED-2', 'RED-3'],
+    });
+    const previews = previewLudoMoves(rt.getState());
+    expect(previews.map((m) => m.tokenId)).toEqual(game(rt).legalTokenIds);
+    expect(events[0].legalMoves).toEqual(previews);
     move(rt, 'RED-1');
-    roll(rt);
-    expect(extraRolls(move(rt, 'RED-1'))[0]?.reasons).toEqual(['SIX']);
-    expect(types(roll(rt))).toContain(T.THIRD_SIX_FORFEITED);
+    expect(game(rt).players[0].tokens[0].progress).toBe(4);
   });
 
-  it('a state stored before rule sets existed (no turnRules, no yardTries) restores as before', () => {
-    const rt = setup({ ruleset: 'LEGACY', dice: [1] });
-    const old = rt.getState();
-    delete old.game.turnRules;
-    delete old.game.yardTries;
-    delete old.game.yardMisses;
-    const restored = LudoMatchRuntime.restore(old, new FixedDiceProvider([3]));
-    roll(restored); // old states had one roll
-    expect(game(restored).currentPlayerId).toBe('p2');
+  it('nothing is added when the chooser leaves', () => {
+    const rt = choosing();
+    const events = resign(rt, 'p1');
+    expect(events[0]).not.toHaveProperty('legalMoves');
+    expect(game(rt)).toMatchObject({ currentPlayerId: 'p2', legalTokenIds: [], diceValue: null });
   });
 });

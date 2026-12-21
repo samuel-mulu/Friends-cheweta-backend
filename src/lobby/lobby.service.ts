@@ -14,7 +14,6 @@ import { RedisService } from '../redis/redis.service';
 import { ALL_STAKE_RULES, isAutoTable, isRoomSize } from '../gaming/player-counts';
 import { playersChooseColors, toColorWish } from '../games/ludo/domain/ludo.colors';
 import { LobbyRooms } from './lobby-rooms';
-import { ludoRulesetFor, ludoYardTriesOf } from '../realtime/ludo/ludo-ruleset.config';
 import {
   CUSTOM_CODE_SUFFIX,
   CUSTOM_STAKE_MAX_MINOR,
@@ -213,10 +212,9 @@ export class LobbyService {
       players: await this.playerViews(liveIds, viewerUserId, contexts),
       recentMessages,
       serverTime: new Date().toISOString(),
-      // Ludo: rolls per turn while all tokens are in the yard, for matches starting now.
-      ...(game.code === 'LUDO'
-        ? { ludoYardTries: ludoYardTriesOf(ludoRulesetFor(this.config, new Date())) }
-        : {}),
+      // For apps from December 2026 and earlier, which read the yard rule
+      // from here (absent = "three tries"). Always one roll now.
+      ...(game.code === 'LUDO' ? { ludoYardTries: 1 } : {}),
     };
   }
 
@@ -600,12 +598,12 @@ export class LobbyService {
   }
 
   /**
-   * While new Ludo matches use a rule set other than LEGACY, a paid Ludo
-   * match needs every player on an app that shows those rules (older apps
-   * still say "three tries"). Other games and practice are never blocked.
+   * A paid Ludo match needs every player on an app that shows the rules the
+   * server plays (one roll per turn; older apps still say "three tries").
+   * Other games and practice are never blocked.
    */
   private async assertLudoClients(userIds: string[], gameCode: string): Promise<void> {
-    if (gameCode !== 'LUDO' || ludoRulesetFor(this.config, new Date()) === 'LEGACY') return;
+    if (gameCode !== 'LUDO') return;
     const flags = await this.redis.raw().mGet(userIds.map((id) => this.clientKey(id)));
     if (flags.every((flag) => flag === '1')) return;
     throw new ConflictException({

@@ -133,27 +133,20 @@ describe('LudoMatchRuntime', () => {
     ).toThrow('MATCH_VERSION_CONFLICT');
   });
 
-  it('passes the turn after three non-six tries while all tokens remain in base', () => {
-    const runtime = new LudoMatchRuntime(
-      'm1',
-      ['p1', 'p2'],
-      new FixedDiceProvider([6, 1, 3, 2, 4]),
-    );
+  it('passes the turn after one non-six roll while all tokens remain in base', () => {
+    const runtime = new LudoMatchRuntime('m1', ['p1', 'p2'], new FixedDiceProvider([6, 1, 3]));
     finishStartingRoll(runtime);
-    const roll = (n: number) =>
-      runtime.execute({
-        type: 'ROLL_DICE',
-        commandId: `roll-${n}`,
-        playerId: 'p1',
-        expectedVersion: runtime.getState().game.version,
-      });
-    roll(1);
-    roll(2);
-    expect(runtime.getState().game.currentPlayerId).toBe('p1'); // still trying
-    const result = roll(3);
-    expect(result.events.some((event) => event.type === LudoRuntimeEventType.NO_LEGAL_MOVE)).toBe(
-      true,
-    );
+    const result = runtime.execute({
+      type: 'ROLL_DICE',
+      commandId: 'roll-1',
+      playerId: 'p1',
+      expectedVersion: runtime.getState().game.version,
+    });
+    expect(result.events.map((event) => event.type)).toEqual([
+      LudoRuntimeEventType.DICE_ROLLED,
+      LudoRuntimeEventType.NO_LEGAL_MOVE,
+      LudoRuntimeEventType.TURN_STARTED,
+    ]);
     expect(runtime.getState().game.currentPlayerId).toBe('p2');
     expect(runtime.getState().game.turnPhase).toBe(LudoTurnPhase.WAITING_FOR_ROLL);
   });

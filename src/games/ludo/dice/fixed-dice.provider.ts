@@ -19,11 +19,6 @@ export class FixedDiceProvider implements DiceProvider {
     return value;
   }
 
-  /** Replays the recorded face: the odds it was drawn with no longer matter. */
-  rollEntry(_sixTickets: number): number {
-    return this.roll();
-  }
-
   remaining(): number {
     return this.sequence.length - this.index;
   }

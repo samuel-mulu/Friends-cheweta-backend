@@ -100,6 +100,9 @@ async function createHarness(playerCount = 2, users = ['A', 'B', 'C']) {
 
   const lobby = new LobbyService(prisma as any, redis);
   const service = new ChallengeService(prisma as any, redis, lobby, matchCreation as any);
+  // Players on an app that shows the Ludo rules (paid Ludo needs it).
+  for (const userId of ['A', 'B', 'C', 'D', 'E'])
+    await lobby.recordClient(userId, ['ludo-rulesets']);
   for (const userId of users) {
     await lobby.join(userId, MODE);
     await lobby.ready(userId);

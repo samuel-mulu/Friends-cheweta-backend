@@ -1,8 +1,6 @@
-import { FIRST_ENTRY_V1, LUDO_RULESETS, LUDO_RULES_VERSIONS } from '../domain';
+import { LUDO_RULES_VERSIONS } from '../domain';
 import { AggressiveBot, DefensiveBot, FastBot, LudoBot, MixedBot, RandomBot } from './bots';
 import { replayLudoSimulation, simulateLudoMatch } from './ludo.simulator';
-
-const RULESETS = [...LUDO_RULESETS, FIRST_ENTRY_V1];
 
 type Factory = (seed: number) => LudoBot;
 const factories: Factory[] = [
@@ -33,12 +31,9 @@ for (let index = 0; index < count; index += 1) {
     bots,
     seed: `fuzz-dice-${playerCount}-${index}`,
     maxCommands: 50_000,
-    // Alternate rule sets and goals so every combination stays fuzzed.
-    // Every rules version (including the no-capture and missed-capture types).
+    // Every rules version (the no-capture and missed-capture types) and goal.
     rulesVersion: LUDO_RULES_VERSIONS[index % LUDO_RULES_VERSIONS.length],
     tokensToWin: 1 + (Math.floor(index / 6) % 4),
-    // Every turn rule set, the practice experiment included.
-    ruleset: RULESETS[Math.floor(index / 24) % RULESETS.length],
   });
 
   if (result.winnerOrder.length !== playerCount) throw new Error('FUZZ_INCOMPLETE_RANKING');

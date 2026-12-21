@@ -49,13 +49,6 @@ const MAX_VERIFIED_MATCHES = 20_000;
  */
 export const MATCH_SAVE_PENDING = 'MATCH_SAVE_PENDING';
 
-/** What the match row says about its rule set. */
-export type RulesetSource = {
-  ruleset?: string | null;
-  source?: string | null;
-  stakeAmountMinor?: bigint;
-};
-
 export type TurnGameExecuteOptions = {
   /** 0 = do not wait for a busy match (timers: they try again on the next tick). */
   lockWaitMs?: number;
@@ -294,15 +287,6 @@ export class TurnGameRuntime<
         );
       }
     }
-  }
-
-  /**
-   * The rule set a match is played with: the one stored on the match row at
-   * creation, then copied into its first live state. Games without rule
-   * sets: none.
-   */
-  protected rulesetFor(_match: RulesetSource): string | undefined {
-    return undefined;
   }
 
   /** True while the match can still be cancelled and refunded (nobody has really played yet). */
@@ -568,7 +552,6 @@ export class TurnGameRuntime<
     const initial = this.definition.create(match.id, ids, match.rulesVersion, {
       tokensToWin: match.tokensToWin,
       colors: match.participants.map((participant) => participant.color),
-      ruleset: this.rulesetFor(match),
     });
     const durable = await this.history.saveInitialCheckpoint(matchId, initial);
     const state = await this.store.saveSnapshotIfAbsent(matchId, durable);

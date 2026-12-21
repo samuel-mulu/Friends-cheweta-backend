@@ -1,6 +1,5 @@
 import { IsIn, IsInt, IsOptional, IsUUID, Matches, Max, Min } from 'class-validator';
 import { LUDO_COLORS } from '../../games/ludo/domain/ludo.colors';
-import { FIRST_ENTRY_V1 } from '../../games/ludo/domain/ludo.ruleset';
 import { LudoColor } from '../../games/ludo/domain/ludo.types';
 import {
   PRACTICE_GAMES,
@@ -47,9 +46,4 @@ export class PracticeStartDto {
   @IsOptional()
   @IsIn(LUDO_COLORS)
   color?: LudoColor;
-
-  /** Ludo experiment the player opted into (test builds); refused unless the server allows it. */
-  @IsOptional()
-  @IsIn([FIRST_ENTRY_V1])
-  ruleset?: typeof FIRST_ENTRY_V1;
 }

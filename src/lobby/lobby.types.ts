@@ -95,7 +95,7 @@ export type LobbyGameSnapshot = {
   players: LobbyPlayerView[];
   recentMessages?: unknown[];
   serverTime: string;
-  /** Ludo only: rolls per turn while all tokens are in the yard (3 LEGACY, 1 TRADITIONAL) for new matches. */
+  /** Ludo only, for apps from December 2026 and earlier: rolls per turn in the yard (always 1). */
   ludoYardTries?: number;
 };
 

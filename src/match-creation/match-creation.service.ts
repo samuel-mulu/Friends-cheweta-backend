@@ -4,11 +4,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { AppEnv } from '../config/env';
-import { ludoRulesetFor } from '../realtime/ludo/ludo-ruleset.config';
+import { LUDO_TURN_RULES } from '../games/ludo/domain/ludo.state';
 import { randomInt } from 'node:crypto';
 import { COMMITTED_MATCH_STATUSES } from '../common/match-status';
 import { Prisma } from '../generated/prisma/client';
@@ -79,7 +76,6 @@ export class MatchCreationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly wallet: WalletService,
-    @Optional() private readonly config?: ConfigService<AppEnv, true>,
   ) {}
 
   async createSecuredMatch(input: CreateSecuredMatchInput) {
@@ -159,8 +155,8 @@ export class MatchCreationService {
               entrySecuredAt: new Date(),
               rulesVersion: mode.rulesVersion,
               tokensToWin: input.tokensToWin ?? 4,
-              // Fixed now, for the whole match (config changes never move it).
-              ruleset: mode.game.code === 'LUDO' ? ludoRulesetFor(this.config, new Date()) : null,
+              // Audit only: the rules every new Ludo match is played with.
+              ruleset: mode.game.code === 'LUDO' ? LUDO_TURN_RULES : null,
               stakeAmountMinor: stake,
               platformFeeBps: mode.platformFeeBps,
               sessionCode: this.sessionCode(),

@@ -13,7 +13,6 @@ function cloneState(state: LudoGameState): LudoGameState {
     })),
     legalTokenIds: [...state.legalTokenIds],
     winnerOrder: [...state.winnerOrder],
-    ...(state.entryMisses ? { entryMisses: { ...state.entryMisses } } : {}),
   };
 }
 
@@ -54,9 +53,6 @@ export function applyLudoMove(
       }
     }
   }
-
-  // The first token out ends a player's first-entry protection for good.
-  if (next.entryMisses) delete next.entryMisses[playerId];
 
   next.version += 1;
   next.diceValue = diceValue;

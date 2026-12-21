@@ -83,6 +83,9 @@ async function createHarness() {
   };
   const rooms = new LobbyRooms(prisma as any);
   const lobby = new LobbyService(prisma as any, redis, rooms);
+  // Players on an app that shows the Ludo rules (paid Ludo needs it).
+  for (const userId of ['A', 'B', 'C', 'D', 'E'])
+    await lobby.recordClient(userId, ['ludo-rulesets']);
   return { lobby, rooms, cleanup, modes, balances, prisma };
 }
 

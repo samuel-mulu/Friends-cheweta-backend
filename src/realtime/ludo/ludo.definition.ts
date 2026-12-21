@@ -1,4 +1,3 @@
-import { isLudoRuleset } from '../../games/ludo/domain/ludo.ruleset';
 import { CryptoDiceProvider } from '../../games/ludo/dice';
 import {
   LudoMatchPhase,
@@ -60,11 +59,7 @@ export const LUDO_GAME: TurnGameDefinition<
       new CryptoDiceProvider(),
       undefined,
       rulesVersion as LudoRulesVersion,
-      {
-        tokensToWin: options.tokensToWin,
-        colors: options.colors,
-        ruleset: isLudoRuleset(options.ruleset) ? options.ruleset : undefined,
-      },
+      { tokensToWin: options.tokensToWin, colors: options.colors },
     ).getState(),
   execute: (state, command) => {
     const result = LudoMatchRuntime.restore(state, new CryptoDiceProvider()).execute(command);

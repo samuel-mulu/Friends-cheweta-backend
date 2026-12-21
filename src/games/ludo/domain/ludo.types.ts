@@ -1,4 +1,3 @@
-import type { LudoTurnRules } from './ludo.ruleset';
 import type { LudoRulesVersion } from './ludo.rules';
 
 export enum LudoColor {
@@ -66,23 +65,15 @@ export type LudoGameState = {
    */
   tokensToWin?: number;
   /**
-   * Rolls a player gets in one turn while every token is still in the yard
-   * (nothing on the board): the popular "three tries to roll a six". Set when
-   * the match is created; absent on older states = one roll (the old rule),
-   * so a match never changes rules while it is played.
+   * @deprecated Drain only. Matches created before the one-roll cleanup
+   * (December 2026) may still run with "three tries while all tokens are in
+   * the yard" (3 here). New matches never set it (absent = one roll). Remove
+   * with the yard-try branch in LudoMatchRuntime once no such match is live.
    */
   yardTries?: number;
-  /** Rolls already missed this turn under [yardTries] (0 when none). */
+  /** @deprecated Drain only: rolls missed this turn under [yardTries]. */
   yardMisses?: number;
-  /**
-   * The rule set (see ludo.ruleset.ts), stored when the match was created.
-   * Absent: LEGACY.
-   */
-  turnRules?: LudoTurnRules;
-  /**
-   * FIRST_ENTRY_V1 only: missed entry turns (capped) per player who has not
-   * brought out a token yet. A player's key goes away with their first token
-   * out and never comes back, so the protection cannot restart.
-   */
-  entryMisses?: Record<string, number>;
 };
+
+/** Why a move or roll earned another roll. */
+export type LudoBonusReason = 'SIX' | 'CAPTURE' | 'HOME';

@@ -72,14 +72,9 @@ describe('MatchCreationService retries', () => {
   });
 });
 
-describe('MatchCreationService: the rule set of a match for money', () => {
-  it('never the practice experiment, whatever its switch says', async () => {
-    for (const LUDO_RULESET of ['LEGACY', 'TRADITIONAL']) {
-      const env: Record<string, unknown> = {
-        LUDO_RULESET,
-        LUDO_RULESET_SINCE: new Date('2026-01-01'),
-        LUDO_FIRST_ENTRY_PRACTICE: true,
-      };
+describe('MatchCreationService: the rules recorded on a match for money', () => {
+  it('every Ludo match gets the standard rules, with no Ludo setting', async () => {
+    {
       const stop = new Error('created');
       const create = jest.fn((_args: { data: { ruleset: string; stakeAmountMinor: bigint } }) => {
         throw stop;
@@ -105,7 +100,6 @@ describe('MatchCreationService: the rule set of a match for money', () => {
           $transaction: async (work: (client: unknown) => unknown) => work(tx),
         } as any,
         {} as any,
-        { get: (key: string) => env[key] } as any,
       );
       // Who may play is covered elsewhere; here only what is written counts.
       jest.spyOn(service as any, 'assertPlayersEligible').mockResolvedValue(undefined);
@@ -119,7 +113,7 @@ describe('MatchCreationService: the rule set of a match for money', () => {
         }),
       ).rejects.toBe(stop);
       expect(create.mock.calls[0][0].data).toMatchObject({
-        ruleset: LUDO_RULESET,
+        ruleset: 'TRADITIONAL',
         stakeAmountMinor: 1000n,
       });
     }

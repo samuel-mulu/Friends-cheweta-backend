@@ -1,4 +1,4 @@
-import type { LudoBonusReason } from '../domain/ludo.ruleset';
+import type { LudoBonusReason } from '../domain/ludo.types';
 import { LudoGameState } from '../domain';
 import { LudoMoveResolution, LudoMovePreview } from '../engine';
 
@@ -50,11 +50,6 @@ export type LudoRuntimeEvent = {
   version: number;
   playerId?: string;
   diceValue?: number;
-  /**
-   * DICE_ROLLED: this was a FIRST_ENTRY_V1 entry roll, with a six on
-   * [sixTickets] of 600 tickets. Absent: a uniform die.
-   */
-  sixTickets?: number;
   tokenId?: string;
   /**
    * TOKEN_CAPTURED: the captured tokens. PLAYER_FINISHED / PLAYER_RESIGNED:
@@ -71,8 +66,9 @@ export type LudoRuntimeEvent = {
    */
   legalMoves?: LudoMovePreview[];
   /**
-   * EXTRA_ROLL_GRANTED for a try in the yard (no six yet, nothing on the
-   * board): 'YARD_TRY', with this roll's number and the tries per turn.
+   * @deprecated Drain only (see LudoGameState.yardTries): EXTRA_ROLL_GRANTED
+   * for a yard try in a match created before the one-roll cleanup. New
+   * matches never send it.
    */
   reason?: 'YARD_TRY';
   tryNumber?: number;

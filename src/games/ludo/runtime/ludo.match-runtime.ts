@@ -12,11 +12,8 @@ import {
   LudoMatchOptions,
   LUDO_BASE_PROGRESS,
   tokensToWinOf,
-  yardTriesOf,
   isAllInYard,
   LudoBonusReason,
-  FIRST_ENTRY_MAX_MISSES,
-  FIRST_ENTRY_SIX_TICKETS,
 } from '../domain';
 import { LudoEngine, skipsCapture } from '../engine';
 import {
@@ -40,7 +37,6 @@ function cloneGameState(state: LudoGameState): LudoGameState {
     })),
     legalTokenIds: [...state.legalTokenIds],
     winnerOrder: [...state.winnerOrder],
-    ...(state.entryMisses ? { entryMisses: { ...state.entryMisses } } : {}),
   };
 }
 
@@ -248,12 +244,7 @@ export class LudoMatchRuntime {
     const game = this.state.game;
     this.assertPlayingTurn(command.playerId, LudoTurnPhase.WAITING_FOR_ROLL);
 
-    const misses = this.entryMissesOf(command.playerId);
-    const sixTickets = misses === undefined ? undefined : FIRST_ENTRY_SIX_TICKETS[misses];
-    const value = sixTickets === undefined ? this.dice.roll() : this.dice.rollEntry(sixTickets);
-    if (game.entryMisses && misses !== undefined && value !== 6) {
-      game.entryMisses[command.playerId] = Math.min(misses + 1, FIRST_ENTRY_MAX_MISSES);
-    }
+    const value = this.dice.roll();
     game.version += 1;
     game.diceValue = value;
     game.legalTokenIds = [];
@@ -262,7 +253,6 @@ export class LudoMatchRuntime {
       this.event(LudoRuntimeEventType.DICE_ROLLED, {
         playerId: command.playerId,
         diceValue: value,
-        ...(sixTickets === undefined ? {} : { sixTickets }),
       }),
     ];
 
@@ -287,11 +277,18 @@ export class LudoMatchRuntime {
     const legalTokenIds = this.engine.getLegalTokenIds(game, command.playerId, value);
     game.legalTokenIds = [...legalTokenIds];
 
-    // Everything still in the yard and no six: another try this turn, up to
-    // the match's yard tries (the dice stay fair; only the number of rolls).
-    if (legalTokenIds.length === 0 && value !== 6 && this.allInYard(command.playerId)) {
+    // DRAIN ONLY, remove once no pre-cleanup match is live: a match created
+    // before December 2026 may carry `yardTries: 3` and keeps its "three tries
+    // while all tokens are in the yard" until it ends. New matches have no
+    // yardTries, so a miss always falls through to the pass below.
+    const tries = game.yardTries ?? 1;
+    if (
+      tries > 1 &&
+      legalTokenIds.length === 0 &&
+      value !== 6 &&
+      this.allInYard(command.playerId)
+    ) {
       const missed = (game.yardMisses ?? 0) + 1;
-      const tries = yardTriesOf(game);
       if (missed < tries) {
         game.yardMisses = missed;
         game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
@@ -307,7 +304,7 @@ export class LudoMatchRuntime {
         return events;
       }
     }
-    if (legalTokenIds.length > 0) game.yardMisses = 0;
+    if (legalTokenIds.length > 0 && game.yardMisses) game.yardMisses = 0;
 
     if (legalTokenIds.length === 0) {
       events.push(
@@ -547,17 +544,6 @@ export class LudoMatchRuntime {
     if (captured && rules.captureGrantsExtraRoll) reasons.push('CAPTURE');
     if (finished && rules.finishGrantsExtraRoll) reasons.push('HOME');
     return reasons;
-  }
-
-  /**
-   * FIRST_ENTRY_V1: the missed entry turns that set the odds of [playerId]'s
-   * next roll; undefined = a uniform die. Only the roll that opens the turn of
-   * a player who never brought a token out counts. Such a player's only
-   * possible bonus roll follows a six blocked at the entry, hence the six count.
-   */
-  private entryMissesOf(playerId: string): number | undefined {
-    const game = this.state.game;
-    return game.consecutiveSixes === 0 ? game.entryMisses?.[playerId] : undefined;
   }
 
   /** No token of [playerId] is on the board: all in the yard (or finished). */
