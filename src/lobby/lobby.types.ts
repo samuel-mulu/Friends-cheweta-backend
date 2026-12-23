@@ -76,6 +76,8 @@ export type LobbyStakeView = {
   stakeAmountMinor: string;
   playerCount: number;
   platformFeeBps: number;
+  /** Ludo: fee per goal 1-4 (empty = platformFeeBps for every goal). */
+  goalFeeBps: number[];
   turnDurationSeconds: number;
   rulesVersion: string;
   /** Chosen by a player rather than listed in the catalog. */

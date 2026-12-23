@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsInt,
   IsNotEmpty,
@@ -38,6 +40,15 @@ export class CreateGameModeDto {
   @Min(0)
   @Max(10000)
   platformFeeBps!: number;
+
+  /** Ludo only: fee per goal 1-4 in basis points; [] = platformFeeBps for every goal. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4)
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(10000, { each: true })
+  goalFeeBps?: number[];
 
   @IsInt()
   @Min(5)

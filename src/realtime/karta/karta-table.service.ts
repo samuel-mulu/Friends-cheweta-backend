@@ -30,7 +30,9 @@ import {
   CALL_ANSWER_MS,
   KartaCallAnswer,
   KartaTable,
+  TOP_UP_GRACE_MS,
   afterRound,
+  benchForBalance,
   callDue,
   canStart,
   cannotCall,
@@ -620,25 +622,42 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       // Stop until agreement: wait for answers, but never past the hold.
       if (Date.now() < (table.holdUntil ?? 0) && (await this.pending(table))) return;
 
-      // Who can play the next round: connected, able to cover the stake, free.
       const stake = BigInt(table.stakeMinor);
-      const order = [table.starterId, ...table.queue];
+      const now = Date.now();
       const reasons = new Map<string, string>();
-      for (const userId of order) {
+      let current = table;
+      // Sitting out to top up: back in the line once the balance covers the
+      // stake; removed when the time is up (or when gone).
+      for (const [userId, until] of Object.entries(table.topUpUntil ?? {})) {
         const reason = await this.cannotPlay(table, userId, stake);
-        if (reason) reasons.set(userId, reason);
+        if (!reason) current = sitIn(current, userId);
+        else if (reason !== 'INSUFFICIENT_BALANCE' || until <= now) reasons.set(userId, reason);
+      }
+      // Who can play the next round: connected, able to cover the stake, free.
+      // Short of the stake: sit out and keep the seat a while to top up.
+      for (const userId of [current.starterId, ...current.queue]) {
+        const reason = await this.cannotPlay(current, userId, stake);
+        if (reason !== 'INSUFFICIENT_BALANCE') {
+          if (reason) reasons.set(userId, reason);
+          continue;
+        }
+        const benched = benchForBalance(current, userId, now + TOP_UP_GRACE_MS);
+        if (benched.status === 'CLOSED') reasons.set(userId, reason);
+        else current = benched;
       }
       // Sitting out keeps a seat only while connected.
-      for (const userId of table.bench ?? [])
-        if (!(await this.presence.isOnline(userId))) reasons.set(userId, 'OFFLINE');
-      const seats = nextRoundSeats(table, (id) => !reasons.has(id));
+      for (const userId of current.bench ?? [])
+        if (!reasons.has(userId) && !(await this.presence.isOnline(userId)))
+          reasons.set(userId, 'OFFLINE');
+      const seats =
+        current.status === 'BETWEEN' ? nextRoundSeats(current, (id) => !reasons.has(id)) : null;
       for (const [userId, reason] of reasons) {
         await this.redis.raw().del(this.userKey(userId));
         this.publisher.publishUser(userId, 'karta:table:removed', { tableId, reason });
       }
       if (!seats || (table.practice && reasons.has(table.hostId ?? ''))) {
         // Others sit out: the room waits for someone to come back in or join.
-        let rest = waitIfShort(table);
+        let rest = waitIfShort(current);
         for (const userId of reasons.keys()) rest = withoutPlayer(rest, userId);
         if (!table.practice && rest.status === 'OPEN') {
           await this.save(rest);
@@ -647,10 +666,11 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
           await this.broadcast(rest);
           return;
         }
-        await this.close({ ...table, queue: table.queue.filter((id) => !reasons.has(id)) });
+        await this.close({ ...current, queue: current.queue.filter((id) => !reasons.has(id)) });
         return;
       }
-      const bench = (table.bench ?? []).filter((id) => !reasons.has(id));
+      const bench = (current.bench ?? []).filter((id) => !reasons.has(id));
+      const topUp = Object.entries(current.topUpUntil ?? {}).filter(([id]) => bench.includes(id));
 
       const round = table.round + 1;
       const matchmakingKey = `karta-table:${table.id}:${round}`;
@@ -670,7 +690,7 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         ]);
 
       const next: KartaTable = {
-        ...table,
+        ...current,
         starterId: seats.starterId,
         receiverId: seats.receiverId,
         queue: seats.queue,
@@ -679,6 +699,7 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         status: 'PLAYING',
         nextAt: null,
         bench,
+        topUpUntil: topUp.length ? Object.fromEntries(topUp) : undefined,
         lastCall: null,
         holdUntil: null,
         gapStartedAt: null,

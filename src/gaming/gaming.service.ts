@@ -187,6 +187,7 @@ export class GamingService {
         playerCount: dto.playerCount,
         stakeAmountMinor: BigInt(dto.stakeAmountMinor),
         platformFeeBps: dto.platformFeeBps,
+        goalFeeBps: this.goalFees(game.code, dto.goalFeeBps),
         turnDurationSeconds: dto.turnDurationSeconds,
         rulesVersion: dto.rulesVersion.trim(),
         enabled: dto.enabled ?? true,
@@ -196,7 +197,10 @@ export class GamingService {
   }
 
   async updateMode(id: string, dto: UpdateGameModeDto) {
-    const existing = await this.prisma.gameMode.findUnique({ where: { id } });
+    const existing = await this.prisma.gameMode.findUnique({
+      where: { id },
+      include: { game: { select: { code: true } } },
+    });
     if (!existing)
       throw new NotFoundException({ code: 'GAME_MODE_NOT_FOUND', message: 'Game mode not found.' });
 
@@ -208,6 +212,9 @@ export class GamingService {
           ? { stakeAmountMinor: BigInt(dto.stakeAmountMinor) }
           : {}),
         ...(dto.platformFeeBps !== undefined ? { platformFeeBps: dto.platformFeeBps } : {}),
+        ...(dto.goalFeeBps !== undefined
+          ? { goalFeeBps: this.goalFees(existing.game.code, dto.goalFeeBps) }
+          : {}),
         ...(dto.turnDurationSeconds !== undefined
           ? { turnDurationSeconds: dto.turnDurationSeconds }
           : {}),
@@ -215,6 +222,18 @@ export class GamingService {
       },
     });
     return this.serializeMode(mode);
+  }
+
+  /** Ludo's fee per goal: four values (goals 1-4) or none (the stake's fee for every goal). */
+  private goalFees(gameCode: string, fees: number[] | undefined): number[] {
+    if (!fees?.length) return [];
+    if (gameCode !== 'LUDO' || fees.length !== 4) {
+      throw new BadRequestException({
+        code: 'GAME_MODE_GOAL_FEES_INVALID',
+        message: 'A fee per goal is for Ludo only: give four values (1, 2, 3 and 4 home) or none.',
+      });
+    }
+    return fees;
   }
 
   private serializeMode(mode: GameMode) {

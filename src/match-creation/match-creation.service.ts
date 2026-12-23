@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { LUDO_TURN_RULES } from '../games/ludo/domain/ludo.state';
+import { feeBpsFor } from '../gaming/fees';
 import { randomInt } from 'node:crypto';
 import { COMMITTED_MATCH_STATUSES } from '../common/match-status';
 import { Prisma } from '../generated/prisma/client';
@@ -158,7 +159,8 @@ export class MatchCreationService {
               // Audit only: the rules every new Ludo match is played with.
               ruleset: mode.game.code === 'LUDO' ? LUDO_TURN_RULES : null,
               stakeAmountMinor: stake,
-              platformFeeBps: mode.platformFeeBps,
+              // Fixed for this match; Ludo stakes may charge by goal.
+              platformFeeBps: feeBpsFor(mode, input.tokensToWin),
               sessionCode: this.sessionCode(),
               challengeId: input.challengeId,
               matchmakingKey: input.matchmakingKey,

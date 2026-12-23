@@ -72,6 +72,12 @@ export type KartaTable = {
   lastCall?: KartaCallResult | null;
   /** Seated but sitting out: keep their seat, watch, play nothing, pay nothing. */
   bench?: string[];
+  /**
+   * Sitting out because their balance was below the stake when a round was
+   * seated: the seat is kept until this time (ms) to top up. Back in the line
+   * by itself once the balance covers the stake; removed when the time is up.
+   */
+  topUpUntil?: Record<string, number>;
   /** The round in which each player last called (one call per player per round). */
   callRounds?: Record<string, number>;
   /** Practice: the bots at the table (always present, never pay). */
@@ -151,7 +157,7 @@ export function nextRoundSeats(
 export function withoutPlayer(table: KartaTable, userId: string): KartaTable {
   const bench = (table.bench ?? []).filter((id) => id !== userId);
   const call = table.call?.byUserId === userId ? null : (table.call ?? null);
-  const base: KartaTable = { ...table, bench, call };
+  const base: KartaTable = { ...table, bench, call, topUpUntil: topUpOf(table, bench) };
   if (table.starterId !== userId)
     return waitIfShort({ ...base, queue: table.queue.filter((id) => id !== userId) });
   // The starter left between rounds: the first in the queue starts.
@@ -259,6 +265,10 @@ export function resolveCall(table: KartaTable): KartaTable {
     starterId,
     queue,
     bench: [...bench.filter((id) => !isIn(id)), ...line.filter((id) => !isIn(id))],
+    topUpUntil: topUpOf(
+      table,
+      bench.filter((id) => !isIn(id)),
+    ),
     stakeMinor: call.amountMinor,
     call: null,
     lastCall: result(true),
@@ -292,9 +302,30 @@ export function sitOut(table: KartaTable, userId: string): KartaTable | string {
 /** Back in: to the back of the line, at the current stake. */
 export function sitIn(table: KartaTable, userId: string): KartaTable {
   if (!(table.bench ?? []).includes(userId)) return table;
-  return {
-    ...table,
-    queue: [...table.queue, userId],
-    bench: (table.bench ?? []).filter((id) => id !== userId),
-  };
+  const bench = (table.bench ?? []).filter((id) => id !== userId);
+  return { ...table, queue: [...table.queue, userId], bench, topUpUntil: topUpOf(table, bench) };
+}
+
+/** How long a player who cannot cover the stake keeps their seat (sitting out) to top up. */
+export const TOP_UP_GRACE_MS = 120_000;
+
+/**
+ * A player in the line cannot cover the next round's stake: they sit out and
+ * keep their seat until [untilMs] to top up. CLOSED when nobody else is
+ * seated (the caller removes them instead).
+ */
+export function benchForBalance(table: KartaTable, userId: string, untilMs: number): KartaTable {
+  const others = withoutPlayer(table, userId);
+  if (others.status === 'CLOSED') return others;
+  return waitIfShort({
+    ...others,
+    bench: [...(others.bench ?? []), userId],
+    topUpUntil: { ...others.topUpUntil, [userId]: untilMs },
+  });
+}
+
+/** The top-up deadlines of those still sitting out in [bench] (none: undefined). */
+function topUpOf(table: KartaTable, bench: string[]): Record<string, number> | undefined {
+  const kept = Object.entries(table.topUpUntil ?? {}).filter(([id]) => bench.includes(id));
+  return kept.length ? Object.fromEntries(kept) : undefined;
 }

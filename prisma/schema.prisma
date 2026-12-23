@@ -335,6 +335,9 @@ model GameMode {
   playerCount         Int
   stakeAmountMinor    BigInt
   platformFeeBps      Int
+  /// Ludo only: fee per goal (first to 1, 2, 3, 4 home), in that order.
+  /// Empty: platformFeeBps whatever the goal. Copied onto each match.
+  goalFeeBps          Int[]    @default([])
   turnDurationSeconds Int
   rulesVersion        String
   enabled             Boolean  @default(true)

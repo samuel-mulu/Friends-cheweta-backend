@@ -454,7 +454,7 @@ describe('KartaTableService (real Redis)', () => {
     expect(await h.mine('A')).toMatchObject({ starterId: 'A', queue: ['C', 'B'] });
   });
 
-  it('players who went offline or cannot cover the stake are removed before the next round', async () => {
+  it('offline players are removed; one short of the stake sits out to top up, then comes back by itself', async () => {
     const table = await h.open();
     await h.service.join('C', table.id);
     await h.service.join('D', table.id);
@@ -463,16 +463,44 @@ describe('KartaTableService (real Redis)', () => {
     h.online.delete('D');
 
     await h.nextRound(table.id);
-    expect(await h.mine('A')).toMatchObject({ starterId: 'B', receiverId: 'A', queue: [] });
+    const seated = await h.mine('C');
+    expect(seated).toMatchObject({ starterId: 'B', receiverId: 'A', queue: [], bench: ['C'] });
+    expect(seated!.topUpUntil!.C).toBeGreaterThan(Date.now());
+    expect(h.publisher.publishUser).not.toHaveBeenCalledWith(
+      'C',
+      'karta:table:removed',
+      expect.anything(),
+    );
+    expect(h.publisher.publishUser).toHaveBeenCalledWith('D', 'karta:table:removed', {
+      tableId: table.id,
+      reason: 'OFFLINE',
+    });
+
+    // Topped up within the time: back in the line at the next round.
+    h.balances.set('C', 1_000_000n);
+    await h.roundEnds('m2', ['B', 'A']);
+    await h.nextRound(table.id);
+    const back = await h.mine('C');
+    expect(back).toMatchObject({ starterId: 'B', receiverId: 'A', queue: ['C'], bench: [] });
+    expect(back!.topUpUntil).toBeUndefined();
+  });
+
+  it('a player still short of the stake when the top-up time is over is removed', async () => {
+    const table = await h.open();
+    await h.service.join('C', table.id);
+    await h.roundEnds('m1', ['B', 'A']);
+    h.balances.set('C', 100n);
+    await h.nextRound(table.id);
+    expect(await h.mine('C')).toMatchObject({ bench: ['C'] });
+
+    await h.roundEnds('m2', ['B', 'A']);
+    await h.nextRound(table.id, 10_000 + 140_000);
     expect(await h.mine('C')).toBeNull();
     expect(h.publisher.publishUser).toHaveBeenCalledWith('C', 'karta:table:removed', {
       tableId: table.id,
       reason: 'INSUFFICIENT_BALANCE',
     });
-    expect(h.publisher.publishUser).toHaveBeenCalledWith('D', 'karta:table:removed', {
-      tableId: table.id,
-      reason: 'OFFLINE',
-    });
+    expect(await h.mine('A')).toMatchObject({ starterId: 'B', receiverId: 'A', bench: [] });
   });
 
   it('leaving: waiting players go at once; a player in the round resigns it and is not seated again', async () => {
