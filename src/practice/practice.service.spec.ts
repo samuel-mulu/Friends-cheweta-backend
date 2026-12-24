@@ -179,7 +179,7 @@ describe('PracticeService', () => {
   it('a Ludo practice match is recorded with the standard rules, with no Ludo setting', async () => {
     await h.service.start('human', 'EASY', cmd(20), 4, 'LUDO');
     expect(h.created[0]).toMatchObject({
-      ruleset: 'TRADITIONAL',
+      ruleset: 'TRADITIONAL_ENTRY_HELP',
       source: 'PRACTICE',
       stakeAmountMinor: 0n,
     });

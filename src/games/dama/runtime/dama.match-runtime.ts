@@ -9,6 +9,7 @@ import {
   DamaRulesVersion,
   assertValidDamaState,
   countPieces,
+  damaDrawLimit,
   initialBoard,
   isKing,
   opponentOf,
@@ -34,6 +35,7 @@ export function createDamaMatch(
   darkUserId: string,
   rulesVersion: DamaRulesVersion = DAMA_ET_V1,
 ): DamaMatchRuntimeState {
+  const board = initialBoard();
   const game: DamaGameState = {
     matchId,
     rulesVersion,
@@ -43,10 +45,11 @@ export function createDamaMatch(
       { userId: lightUserId, color: DamaColor.LIGHT },
       { userId: darkUserId, color: DamaColor.DARK },
     ],
-    board: initialBoard(),
+    board,
     currentPlayerId: lightUserId,
     plyCount: 0,
     pliesSinceProgress: 0,
+    drawLimit: damaDrawLimit(board),
     lastMove: null,
     winnerOrder: [],
     result: null,
@@ -116,6 +119,7 @@ function move(state: DamaMatchRuntimeState, command: DamaMoveCommand): DamaRunti
     board,
     plyCount: game.plyCount + 1,
     pliesSinceProgress: progress ? 0 : game.pliesSinceProgress + 1,
+    ...(game.drawLimit === undefined ? {} : { drawLimit: damaDrawLimit(board) }),
     lastMove: chosen,
     currentPlayerId: opponent.userId,
   };
@@ -127,6 +131,7 @@ function move(state: DamaMatchRuntimeState, command: DamaMoveCommand): DamaRunti
       playerId: command.playerId,
       move: chosen,
       promoted,
+      ...(next.drawLimit === undefined ? {} : { drawLimit: next.drawLimit }),
     },
   ];
 
@@ -135,7 +140,7 @@ function move(state: DamaMatchRuntimeState, command: DamaMoveCommand): DamaRunti
     next = finish(next, command.playerId, 'NO_PIECES');
   } else if (replies.length === 0) {
     next = finish(next, command.playerId, 'NO_MOVES'); // blocked = loss
-  } else if (next.pliesSinceProgress >= DAMA_DRAW_PLIES) {
+  } else if (isDrawn(next, replies)) {
     next = finish(next, null, 'DRAW_RULE');
   } else {
     events.push({
@@ -171,6 +176,17 @@ function resign(state: DamaMatchRuntimeState, command: DamaResignCommand): DamaR
       finishedEvent(next),
     ],
   };
+}
+
+/**
+ * The draw rule. New matches: their board's limit, and never while the side
+ * to move has a capture (it might win). Older matches: 40 plies.
+ */
+function isDrawn(game: DamaGameState, replies: DamaMove[]): boolean {
+  if (game.drawLimit === undefined) return game.pliesSinceProgress >= DAMA_DRAW_PLIES;
+  return (
+    game.pliesSinceProgress >= game.drawLimit && !replies.some((reply) => reply.captured.length > 0)
+  );
 }
 
 /** `winnerId` null means a draw. */

@@ -35,6 +35,9 @@ class RecordingDiceProvider implements DiceProvider {
   roll(): number {
     return this.record(this.inner.roll());
   }
+  rollEntry(sixTickets: number): number {
+    return this.record(this.inner.rollEntry(sixTickets));
+  }
   private record(value: number): number {
     this.rolls.push(value);
     return value;

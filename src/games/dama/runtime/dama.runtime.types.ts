@@ -20,6 +20,8 @@ export type DamaRuntimeEvent = {
   /** PIECE_MOVED */
   move?: DamaMove;
   promoted?: boolean;
+  /** PIECE_MOVED (new matches): the draw limit after this move (see `damaDrawLimit`). */
+  drawLimit?: number;
   /** TURN_STARTED: what the player to move may play. */
   legalMoves?: DamaMove[];
   /** MATCH_FINISHED */

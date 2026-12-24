@@ -7,6 +7,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { RiskService } from '../risk/risk.service';
 import { StatsService } from '../stats/stats.service';
 import { WalletService } from '../wallet/wallet.service';
+import { DAMA_DRAW_RULES } from '../games/dama/domain/dama.draws';
 
 // Safety ceiling only - normal settlement should finish far below this.
 // `maxWait` bounds how long we wait to acquire a connection/start the
@@ -178,11 +179,14 @@ export class SettlementService {
   }
 
   /**
-   * A draw (Dama draw rule): both stakes are released back to the players, no
-   * fee, no winner. Idempotent and exactly-once like a win settlement.
+   * A draw (Dama draw rule): no winner. The stakes go back to the players; a
+   * match played under {@link DAMA_DRAW_RULES} first takes the platform fee,
+   * shared equally (each pays the fee on its own stake). Older matches: no
+   * fee. Idempotent and exactly-once like a win settlement.
    */
   async settleDraw(matchId: string) {
     let followUpPlayers: string[] = [];
+    let feeTaken = false;
     const settlement = await withFinancialTiming(this.logger, 'SETTLEMENT_DRAW', { matchId }, () =>
       this.prisma.$transaction(async (tx) => {
         const existing = await tx.matchSettlement.findUnique({ where: { matchId } });
@@ -204,6 +208,13 @@ export class SettlementService {
             message: 'Match entry funds are not in a settleable state.',
           });
         }
+        const shareFee = match.ruleset === DAMA_DRAW_RULES;
+        if (shareFee && (match.platformFeeBps < 0 || match.platformFeeBps > 10_000)) {
+          throw new ConflictException({
+            code: 'INVALID_PLATFORM_FEE',
+            message: 'Platform fee basis points are invalid.',
+          });
+        }
         const claimed = await tx.match.updateMany({
           where: { id: match.id, status: { in: [MatchStatus.PLAYING, MatchStatus.FINISHING] } },
           data: { status: MatchStatus.FINISHING },
@@ -216,12 +227,30 @@ export class SettlementService {
         }
 
         let pot = 0n;
+        let fee = 0n;
         for (const entry of match.entries) {
           pot += entry.amountMinor;
-          if (entry.amountMinor > 0n) {
+          // Each player's share of the fee: the fee on its own stake.
+          const share = shareFee
+            ? (entry.amountMinor * BigInt(match.platformFeeBps)) / 10_000n
+            : 0n;
+          fee += share;
+          if (share > 0n) {
+            await this.wallet.debitLockedInTransaction(tx, {
+              userId: entry.userId,
+              amountMinor: share,
+              type: WalletTransactionType.GAME_ENTRY_SPEND,
+              idempotencyKey: `match-draw:${match.id}:${entry.userId}:fee`,
+              referenceType: 'MATCH',
+              referenceId: match.id,
+              metadata: { reason: 'DRAW_FEE' },
+            });
+          }
+          const back = entry.amountMinor - share;
+          if (back > 0n) {
             await this.wallet.releaseFundsInTransaction(tx, {
               userId: entry.userId,
-              amountMinor: entry.amountMinor,
+              amountMinor: back,
               type: WalletTransactionType.GAME_ENTRY_RELEASE,
               idempotencyKey: `match-draw:${match.id}:${entry.userId}`,
               referenceType: 'MATCH',
@@ -230,20 +259,23 @@ export class SettlementService {
             });
           }
         }
+        feeTaken = fee > 0n;
         await tx.matchParticipant.updateMany({
           where: { matchId },
           data: { resultPosition: 1, finishedAt: new Date() },
         });
         await tx.matchEntry.updateMany({
           where: { matchId, status: MatchEntryStatus.LOCKED },
-          data: { status: MatchEntryStatus.REFUNDED, refundedAt: new Date() },
+          data: feeTaken
+            ? { status: MatchEntryStatus.SETTLED, settledAt: new Date() }
+            : { status: MatchEntryStatus.REFUNDED, refundedAt: new Date() },
         });
         const settlement = await tx.matchSettlement.create({
           data: {
             matchId,
             winnerUserId: null,
             potAmountMinor: pot,
-            platformFeeMinor: 0n,
+            platformFeeMinor: fee,
             payoutAmountMinor: 0n,
             winnerOrder: [],
           },
@@ -262,15 +294,16 @@ export class SettlementService {
       }, SETTLEMENT_TRANSACTION_OPTIONS),
     );
     if (followUpPlayers.length > 0)
-      void this.runPostSettlementTasks(matchId, followUpPlayers, true);
+      void this.runPostSettlementTasks(matchId, followUpPlayers, true, feeTaken);
     return settlement;
   }
 
-  /** `userIds`: winner order, or both players for a draw. */
+  /** `userIds`: winner order, or both players for a draw (`drawFee`: the fee was shared). */
   private async runPostSettlementTasks(
     matchId: string,
     userIds: string[],
     draw: boolean,
+    drawFee = false,
   ): Promise<void> {
     // Independent steps: one failing never skips the others.
     const step = async (name: string, run: () => Promise<unknown>) => {
@@ -296,7 +329,9 @@ export class SettlementService {
           type: 'MATCH_RESULT',
           title: draw ? 'Match drawn' : won ? 'You won the match' : 'Match finished',
           message: draw
-            ? `Your ${matchLabel} ended in a draw. Your stake was returned.`
+            ? drawFee
+              ? `Your ${matchLabel} ended in a draw. Your stake was returned, less your share of the fee.`
+              : `Your ${matchLabel} ended in a draw. Your stake was returned.`
             : won
               ? `Your ${matchLabel} was settled successfully.`
               : `You finished position ${index + 1}.`,

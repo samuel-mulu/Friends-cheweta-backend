@@ -535,13 +535,13 @@ describe('LudoRuntimeService on the shared turn-game runtime (real Redis)', () =
 });
 
 describe('LudoRuntimeService: the rules of new matches (real Redis)', () => {
-  it('every new match plays one roll per turn, whatever its row stored', async () => {
+  it('every new match plays one roll per turn with help to get out, whatever its row stored', async () => {
     for (const stored of [null, 'LEGACY', 'TRADITIONAL', 'FIRST_ENTRY_V1', 'Z']) {
       const h = await createHarness(stored);
       try {
         const state = await h.service.getSnapshot(MATCH, 'A');
         expect(state.game.yardTries).toBeUndefined();
-        expect(state.game).not.toHaveProperty('entryMisses');
+        expect(state.game.entryMisses).toEqual({ A: 0, B: 0 });
         expect(state.game.players.every((p) => p.tokens.every((t) => t.state === 'BASE'))).toBe(
           true,
         );

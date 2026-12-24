@@ -73,6 +73,13 @@ export type LudoGameState = {
   yardTries?: number;
   /** @deprecated Drain only: rolls missed this turn under [yardTries]. */
   yardMisses?: number;
+  /**
+   * Help to get the first token out (ludo.entry-odds.ts): missed turns
+   * (capped) per player with no token out yet. A player's key goes away with
+   * their first token out and never comes back. Absent on matches created
+   * before this help existed: they keep a fair die for every roll.
+   */
+  entryMisses?: Record<string, number>;
 };
 
 /** Why a move or roll earned another roll. */

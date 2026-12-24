@@ -110,27 +110,34 @@ describe('LobbyService (real Redis)', () => {
   });
 });
 
-describe('LobbyService: app compatibility for the Ludo rules (real Redis)', () => {
-  it('a paid Ludo match needs every player on an app that shows the rules (no setting needed)', async () => {
-    const h = await createHarness('LUDO', {});
+describe('LobbyService: paid games need an app that shows the current rules (real Redis)', () => {
+  it.each([
+    ['LUDO', 'ludo-entry-help', 'dama-draws'],
+    ['DAMA', 'dama-draws', 'ludo-entry-help'],
+  ])('%s needs every player on an app with %s', async (game, feature, other) => {
+    const h = await createHarness(game, {});
+    const refused = { response: { code: 'APP_UPDATE_REQUIRED' } };
     try {
-      await h.service.recordClient('A', ['ludo-rulesets']);
-      await h.service.recordClient('B', []); // an older app: no features
-      await expect(h.service.assertCanPlay(['A', 'B'], MODE)).rejects.toMatchObject({
-        response: { code: 'APP_UPDATE_REQUIRED' },
-      });
-      await expect(h.service.assertCanPlay(['C'], MODE)).rejects.toMatchObject({
-        response: { code: 'APP_UPDATE_REQUIRED' }, // never connected with features
-      });
-      await h.service.recordClient('B', ['ludo-rulesets']);
+      await h.service.recordClient('A', ['karta-rooms', feature]);
+      // Older apps: the previous Ludo feature, or only the other game's.
+      for (const older of [undefined, [], ['ludo-rulesets', 'karta-rooms'], [other]]) {
+        await h.service.recordClient('B', older);
+        await expect(h.service.assertCanPlay(['A', 'B'], MODE)).rejects.toMatchObject(refused);
+      }
+      await expect(h.service.assertCanPlay(['C'], MODE)).rejects.toMatchObject(refused); // never connected
+      // The flag stored by the server before this release does not count.
+      await h.redis.raw().set(h.redis.key('client', 'features', 'B'), '1');
+      await expect(h.service.assertCanPlay(['B'], MODE)).rejects.toMatchObject(refused);
+
+      await h.service.recordClient('B', [feature]);
       await expect(h.service.assertCanPlay(['A', 'B'], MODE)).resolves.toBeDefined();
     } finally {
       await h.cleanup();
     }
   });
 
-  it('other games never block older apps', async () => {
-    const h = await createHarness('DAMA', {});
+  it('games without a rule change never block older apps', async () => {
+    const h = await createHarness('KARTA', {});
     try {
       await h.service.recordClient('A', []);
       await expect(h.service.assertCanPlay(['A'], MODE)).resolves.toBeDefined();

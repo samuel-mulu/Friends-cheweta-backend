@@ -50,6 +50,11 @@ export type LudoRuntimeEvent = {
   version: number;
   playerId?: string;
   diceValue?: number;
+  /**
+   * DICE_ROLLED with help to get the first token out (ludo.entry-odds.ts): a
+   * six on [sixTickets] of 600 tickets. Absent: a fair die.
+   */
+  sixTickets?: number;
   tokenId?: string;
   /**
    * TOKEN_CAPTURED: the captured tokens. PLAYER_FINISHED / PLAYER_RESIGNED:

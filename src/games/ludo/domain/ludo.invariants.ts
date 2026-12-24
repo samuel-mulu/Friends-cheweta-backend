@@ -7,6 +7,7 @@ import {
   isSafeGlobalSquare,
   toGlobalTrackIndex,
 } from './ludo.board';
+import { ENTRY_MAX_MISSES } from './ludo.entry-odds';
 import { LUDO_CLASSIC_V3, isLudoRulesVersion, rulesFor } from './ludo.rules';
 import { isValidTokensToWin } from './ludo.state';
 import { LudoGameState, LudoTokenState } from './ludo.types';
@@ -48,6 +49,15 @@ export function assertValidLudoState(state: LudoGameState): void {
       if (!valid) throw new Error(`Invalid token state/progress for ${token.id}.`);
       if (token.progress > board.finish) throw new Error('Token overshot finish.');
     }
+  }
+
+  // Help to get the first token out (the runtime also drops a player's key
+  // once they have a token out, see LudoMatchRuntime.entryMissesOf).
+  for (const [userId, misses] of Object.entries(state.entryMisses ?? {})) {
+    const player = state.players.find((item) => item.userId === userId);
+    if (!player) throw new Error('Entry misses for an unknown player.');
+    if (!Number.isInteger(misses) || misses < 0 || misses > ENTRY_MAX_MISSES)
+      throw new Error('Invalid entry misses.');
   }
 
   // Shared-track occupancy must be reachable under the match's rules. With

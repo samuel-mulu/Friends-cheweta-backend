@@ -203,7 +203,7 @@ describeDb('Ludo command admission on PostgreSQL and Redis', () => {
       transports: ['websocket'],
       forceNew: true,
       reconnection: false,
-      auth: { token, features: ['ludo-rulesets'] },
+      auth: { token, features: ['ludo-entry-help'] },
     });
     sockets.add(socket);
     await new Promise<void>((resolve, reject) => {

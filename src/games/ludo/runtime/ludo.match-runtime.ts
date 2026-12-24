@@ -13,6 +13,8 @@ import {
   LUDO_BASE_PROGRESS,
   tokensToWinOf,
   isAllInYard,
+  ENTRY_MAX_MISSES,
+  ENTRY_SIX_TICKETS,
   LudoBonusReason,
 } from '../domain';
 import { LudoEngine, skipsCapture } from '../engine';
@@ -37,6 +39,7 @@ function cloneGameState(state: LudoGameState): LudoGameState {
     })),
     legalTokenIds: [...state.legalTokenIds],
     winnerOrder: [...state.winnerOrder],
+    ...(state.entryMisses ? { entryMisses: { ...state.entryMisses } } : {}),
   };
 }
 
@@ -244,7 +247,13 @@ export class LudoMatchRuntime {
     const game = this.state.game;
     this.assertPlayingTurn(command.playerId, LudoTurnPhase.WAITING_FOR_ROLL);
 
-    const value = this.dice.roll();
+    // Help to get the first token out: better odds after missed turns.
+    const misses = this.entryMissesOf(command.playerId);
+    const sixTickets = misses === undefined ? undefined : ENTRY_SIX_TICKETS[misses];
+    const value = sixTickets === undefined ? this.dice.roll() : this.dice.rollEntry(sixTickets);
+    if (game.entryMisses && misses !== undefined && value !== 6) {
+      game.entryMisses[command.playerId] = Math.min(misses + 1, ENTRY_MAX_MISSES);
+    }
     game.version += 1;
     game.diceValue = value;
     game.legalTokenIds = [];
@@ -253,6 +262,7 @@ export class LudoMatchRuntime {
       this.event(LudoRuntimeEventType.DICE_ROLLED, {
         playerId: command.playerId,
         diceValue: value,
+        ...(sixTickets === undefined ? {} : { sixTickets }),
       }),
     ];
 
@@ -544,6 +554,25 @@ export class LudoMatchRuntime {
     if (captured && rules.captureGrantsExtraRoll) reasons.push('CAPTURE');
     if (finished && rules.finishGrantsExtraRoll) reasons.push('HOME');
     return reasons;
+  }
+
+  /**
+   * The missed turns that set the odds of [playerId]'s next roll; undefined =
+   * a fair die. Only the roll that opens the turn of a player with no token out
+   * yet counts: such a player's only possible bonus roll follows a six blocked
+   * at the start square, hence the six count. A player with a token on the
+   * board (or home) loses the help for good, even if it is captured later.
+   */
+  private entryMissesOf(playerId: string): number | undefined {
+    const game = this.state.game;
+    const misses = game.entryMisses?.[playerId];
+    if (misses === undefined) return undefined;
+    const player = game.players.find((p) => p.userId === playerId);
+    if (!player || player.tokens.some((token) => token.state !== LudoTokenState.BASE)) {
+      delete game.entryMisses![playerId];
+      return undefined;
+    }
+    return game.consecutiveSixes === 0 ? misses : undefined;
   }
 
   /** No token of [playerId] is on the board: all in the yard (or finished). */

@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { LUDO_TURN_RULES } from '../games/ludo/domain/ludo.state';
+import { DAMA_DRAW_RULES } from '../games/dama/domain/dama.draws';
 import { feeBpsFor } from '../gaming/fees';
 import { randomInt } from 'node:crypto';
 import { COMMITTED_MATCH_STATUSES } from '../common/match-status';
@@ -156,8 +157,14 @@ export class MatchCreationService {
               entrySecuredAt: new Date(),
               rulesVersion: mode.rulesVersion,
               tokensToWin: input.tokensToWin ?? 4,
-              // Audit only: the rules every new Ludo match is played with.
-              ruleset: mode.game.code === 'LUDO' ? LUDO_TURN_RULES : null,
+              // The rules a new match is played with. Ludo: audit only. Dama:
+              // its draw rules, and settlement shares the fee on a draw.
+              ruleset:
+                mode.game.code === 'LUDO'
+                  ? LUDO_TURN_RULES
+                  : mode.game.code === 'DAMA'
+                    ? DAMA_DRAW_RULES
+                    : null,
               stakeAmountMinor: stake,
               // Fixed for this match; Ludo stakes may charge by goal.
               platformFeeBps: feeBpsFor(mode, input.tokensToWin),

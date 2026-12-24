@@ -46,8 +46,18 @@ end
 redis.call('set', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
 return 'OK'`;
 
-/** Handshake feature of apps that show Ludo's rules per match (see recordClient). */
-export const LUDO_RULESETS_FEATURE = 'ludo-rulesets';
+/**
+ * Handshake feature an app needs to play a game for money: it says the app
+ * tells players the rules the server plays. A rule change that installed apps
+ * describe wrongly gets a new name here and in the app (`kClientFeatures`).
+ * - `ludo-entry-help`: better odds of a six until the first token is out;
+ * - `dama-draws`: endgame draw limits, and a draw shares the platform fee.
+ */
+export const PAID_GAME_FEATURES: Readonly<Record<string, string>> = {
+  LUDO: 'ludo-entry-help',
+  DAMA: 'dama-draws',
+};
+const KNOWN_FEATURES = Object.values(PAID_GAME_FEATURES);
 const CLIENT_FEATURES_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 @Injectable()
@@ -587,30 +597,37 @@ export class LobbyService {
 
   /**
    * What the player's app understands, from its latest socket connection
-   * (handshake `features`). `ludo-rulesets`: shows Ludo's rules as the server
-   * plays them (yard tries per match). Kept 30 days, last connection wins.
+   * (handshake `features`, see {@link PAID_GAME_FEATURES}). Kept 30 days, last
+   * connection wins.
    */
   async recordClient(userId: string, features: unknown): Promise<void> {
-    const list = Array.isArray(features) ? features.filter((f) => typeof f === 'string') : [];
+    const list: unknown[] = Array.isArray(features) ? features : [];
     await this.redis
       .raw()
-      .set(this.clientKey(userId), list.includes(LUDO_RULESETS_FEATURE) ? '1' : '0', {
+      .set(this.clientKey(userId), KNOWN_FEATURES.filter((f) => list.includes(f)).join(','), {
         EX: CLIENT_FEATURES_TTL_SECONDS,
       });
   }
 
   /**
-   * A paid Ludo match needs every player on an app that shows the rules the
-   * server plays (one roll per turn; older apps still say "three tries").
-   * Other games and practice are never blocked.
+   * A match for money needs every player on an app that shows the rules the
+   * server plays. Games without an entry in {@link PAID_GAME_FEATURES} and
+   * practice are never blocked.
    */
-  private async assertLudoClients(userIds: string[], gameCode: string): Promise<void> {
-    if (gameCode !== 'LUDO') return;
-    const flags = await this.redis.raw().mGet(userIds.map((id) => this.clientKey(id)));
-    if (flags.every((flag) => flag === '1')) return;
+  private async assertClients(
+    userIds: string[],
+    game: { code: string; name: string },
+  ): Promise<void> {
+    const feature = PAID_GAME_FEATURES[game.code];
+    if (!feature) return;
+    const known = await this.redis.raw().mGet(userIds.map((id) => this.clientKey(id)));
+    if (known.every((features) => features?.split(',').includes(feature))) return;
     throw new ConflictException({
       code: 'APP_UPDATE_REQUIRED',
-      message: 'Ludo rules changed (one roll per turn). Update the app to play Ludo for money.',
+      message:
+        userIds.length === 1
+          ? `${game.name} rules changed. Update the app to play ${game.name} for money.`
+          : `${game.name} rules changed. Every player needs the latest app to play ${game.name} for money.`,
     });
   }
 
@@ -621,11 +638,11 @@ export class LobbyService {
   /**
    * Single eligibility rule for entering a paid pairing: active account, mode
    * enabled, enough available balance, no open/active match commitment, and
-   * (Ludo under new rules) an app that shows them.
+   * (Ludo, Dama) an app that shows the current rules.
    */
   async assertCanPlay(userIds: string[], gameModeId: string) {
     const mode = await this.assertMode(gameModeId);
-    await this.assertLudoClients(userIds, mode.game.code);
+    await this.assertClients(userIds, mode.game);
     const users = await this.prisma.user.findMany({
       where: { id: { in: userIds } },
       select: { id: true, status: true, wallet: { select: { availableBalance: true } } },

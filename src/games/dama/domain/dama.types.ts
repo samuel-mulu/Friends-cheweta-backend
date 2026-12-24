@@ -71,6 +71,12 @@ export type DamaGameState = {
   plyCount: number;
   /** Plies since the last capture or man move (draw rule). */
   pliesSinceProgress: number;
+  /**
+   * New matches: the plies without progress that end this game in a draw,
+   * from what's left on the board (`damaDrawLimit`, updated every move).
+   * Absent (matches started before): the old fixed {@link DAMA_DRAW_PLIES}.
+   */
+  drawLimit?: number;
   lastMove: DamaMove | null;
   /** Winner first; empty for a draw. */
   winnerOrder: string[];
@@ -78,6 +84,9 @@ export type DamaGameState = {
   finishReason: DamaFinishReason | null;
 };
 
-/** Plies without a capture or a man moving that end the game in a draw (20 each). */
+/**
+ * Plies without a capture or a man moving that end the game in a draw (20
+ * each) in matches without a `drawLimit`; also the most any limit allows.
+ */
 export const DAMA_DRAW_PLIES = 40;
 export const DAMA_PIECES_PER_PLAYER = 12;

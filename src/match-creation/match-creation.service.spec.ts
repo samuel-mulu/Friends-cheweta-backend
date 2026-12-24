@@ -113,7 +113,7 @@ describe('MatchCreationService: the rules recorded on a match for money', () => 
         }),
       ).rejects.toBe(stop);
       expect(create.mock.calls[0][0].data).toMatchObject({
-        ruleset: 'TRADITIONAL',
+        ruleset: 'TRADITIONAL_ENTRY_HELP',
         stakeAmountMinor: 1000n,
       });
     }

@@ -33,6 +33,11 @@ export function assertValidDamaState(state: DamaGameState): void {
 
   if (state.pliesSinceProgress < 0 || state.pliesSinceProgress > DAMA_DRAW_PLIES)
     fail('DRAW_COUNTER');
+  if (
+    state.drawLimit !== undefined &&
+    (!Number.isInteger(state.drawLimit) || state.drawLimit < 0 || state.drawLimit > DAMA_DRAW_PLIES)
+  )
+    fail('DRAW_LIMIT');
   const ids = state.players.map((player) => player.userId);
   if (state.phase === DamaPhase.PLAYING) {
     if (!state.currentPlayerId || !ids.includes(state.currentPlayerId)) fail('CURRENT_PLAYER');
