@@ -20,7 +20,7 @@ describe('Ludo motion settings (admin-tunable animation timings)', () => {
 
   it('plays the recommended timings until the admin sets any', async () => {
     expect(await service.playSettings('LUDO')).toEqual({ motion: LUDO_MOTION_DEFAULTS });
-    expect(LUDO_MOTION_DEFAULTS).toMatchObject({ stepSeconds: 0.19, captureFlightSeconds: 0.8, noticeSeconds: 1.4 });
+    expect(LUDO_MOTION_DEFAULTS).toMatchObject({ stepSeconds: 0.13, captureFlightSeconds: 0.65, noticeSeconds: 1.4 });
     expect(await service.playSettings('DAMA')).toEqual({});
   });
 
@@ -44,8 +44,8 @@ describe('Ludo motion settings (admin-tunable animation timings)', () => {
 
   it('a bad stored value falls back to the recommended one', () => {
     expect(resolveLudoMotion({ stepSeconds: 99, settleSeconds: 'x', diceSeconds: 1 })).toMatchObject({
-      stepSeconds: 0.19,
-      settleSeconds: 0.16,
+      stepSeconds: 0.13,
+      settleSeconds: 0.08,
       diceSeconds: 1,
     });
   });

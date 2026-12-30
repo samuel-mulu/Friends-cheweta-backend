@@ -15,6 +15,8 @@ import {
   isAllInYard,
   ENTRY_MAX_MISSES,
   ENTRY_SIX_TICKETS,
+  SIX_MAX_MISSES,
+  sixTicketsFor,
   LudoBonusReason,
 } from '../domain';
 import { LudoEngine, skipsCapture } from '../engine';
@@ -40,6 +42,15 @@ function cloneGameState(state: LudoGameState): LudoGameState {
     legalTokenIds: [...state.legalTokenIds],
     winnerOrder: [...state.winnerOrder],
     ...(state.entryMisses ? { entryMisses: { ...state.entryMisses } } : {}),
+    ...(state.sixHelp
+      ? {
+          sixHelp: {
+            ...state.sixHelp,
+            misses: { ...state.sixHelp.misses },
+            out: [...state.sixHelp.out],
+          },
+        }
+      : {}),
   };
 }
 
@@ -247,12 +258,28 @@ export class LudoMatchRuntime {
     const game = this.state.game;
     this.assertPlayingTurn(command.playerId, LudoTurnPhase.WAITING_FOR_ROLL);
 
-    // Help to get the first token out: better odds after missed turns.
-    const misses = this.entryMissesOf(command.playerId);
-    const sixTickets = misses === undefined ? undefined : ENTRY_SIX_TICKETS[misses];
+    // A six is likelier after turns without one (older matches: only until
+    // their first token is out).
+    const help = game.sixHelp;
+    const misses = help ? undefined : this.entryMissesOf(command.playerId);
+    const sixTickets = help
+      ? this.sixTicketsOf(command.playerId)
+      : misses === undefined
+        ? undefined
+        : ENTRY_SIX_TICKETS[misses];
     const value = sixTickets === undefined ? this.dice.roll() : this.dice.rollEntry(sixTickets);
     if (game.entryMisses && misses !== undefined && value !== 6) {
       game.entryMisses[command.playerId] = Math.min(misses + 1, ENTRY_MAX_MISSES);
+    }
+    if (help) {
+      if (value === 6) help.misses[command.playerId] = 0;
+      else if (!help.bonus) {
+        help.misses[command.playerId] = Math.min(
+          help.misses[command.playerId] + 1,
+          SIX_MAX_MISSES,
+        );
+      }
+      help.bonus = false;
     }
     game.version += 1;
     game.diceValue = value;
@@ -326,6 +353,7 @@ export class LudoMatchRuntime {
 
       const reasons = this.bonusReasons(value, false, false);
       if (reasons.length > 0) {
+        if (help) help.bonus = true;
         game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
         game.diceValue = null;
         events.push(
@@ -441,6 +469,7 @@ export class LudoMatchRuntime {
 
     if (mayRollAgain) {
       next.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
+      if (next.sixHelp) next.sixHelp.bonus = true;
       events.push(
         this.event(LudoRuntimeEventType.EXTRA_ROLL_GRANTED, {
           playerId: command.playerId,
@@ -556,7 +585,15 @@ export class LudoMatchRuntime {
     return reasons;
   }
 
+  /** The six tickets of [playerId]'s next roll; undefined = a fair die (an extra roll). */
+  private sixTicketsOf(playerId: string): number | undefined {
+    const help = this.state.game.sixHelp!;
+    if (help.bonus) return undefined;
+    return sixTicketsFor(help.misses[playerId], help.out.includes(playerId));
+  }
+
   /**
+   * Older matches only (no `sixHelp`).
    * The missed turns that set the odds of [playerId]'s next roll; undefined =
    * a fair die. Only the roll that opens the turn of a player with no token out
    * yet counts: such a player's only possible bonus roll follows a six blocked
@@ -606,6 +643,7 @@ export class LudoMatchRuntime {
     if (!nextPlayerId) throw new Error('NO_ACTIVE_PLAYER');
 
     game.currentPlayerId = nextPlayerId;
+    if (game.sixHelp) game.sixHelp.bonus = false;
     game.turnPhase = LudoTurnPhase.WAITING_FOR_ROLL;
     game.diceValue = null;
     game.legalTokenIds = [];

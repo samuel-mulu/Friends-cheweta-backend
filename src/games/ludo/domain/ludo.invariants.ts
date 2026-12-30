@@ -7,7 +7,7 @@ import {
   isSafeGlobalSquare,
   toGlobalTrackIndex,
 } from './ludo.board';
-import { ENTRY_MAX_MISSES } from './ludo.entry-odds';
+import { ENTRY_MAX_MISSES, SIX_MAX_MISSES } from './ludo.entry-odds';
 import { LUDO_CLASSIC_V3, isLudoRulesVersion, rulesFor } from './ludo.rules';
 import { isValidTokensToWin } from './ludo.state';
 import { LudoGameState, LudoTokenState } from './ludo.types';
@@ -51,7 +51,18 @@ export function assertValidLudoState(state: LudoGameState): void {
     }
   }
 
-  // Help to get the first token out (the runtime also drops a player's key
+  if (state.sixHelp) {
+    const { misses, out } = state.sixHelp;
+    if ([...Object.keys(misses), ...out].some((id) => !userIds.has(id)))
+      throw new Error('Six help for an unknown player.');
+    for (const id of userIds) {
+      const count = misses[id];
+      if (!Number.isInteger(count) || count < 0 || count > SIX_MAX_MISSES)
+        throw new Error('Invalid six misses.');
+    }
+  }
+
+  // Older matches: help to get the first token out (the runtime also drops a player's key
   // once they have a token out, see LudoMatchRuntime.entryMissesOf).
   for (const [userId, misses] of Object.entries(state.entryMisses ?? {})) {
     const player = state.players.find((item) => item.userId === userId);

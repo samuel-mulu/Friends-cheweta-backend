@@ -17,6 +17,8 @@ const FEW_PIECES = 3;
  * so such endings stop sooner:
  * - only 1 king vs 1 king: at once (0);
  * - only 1 king vs 2 kings: 5 moves each (10);
+ * - equal small game: both sides have the same pieces (3 or less) and the same
+ *   kings (1 or more): 5 moves each (10);
  * - the side with fewer pieces has 3 or less, a king among them (equal
  *   counts: either side has a king): 10 moves each (20);
  * - anything else: 15 moves each (30).
@@ -37,6 +39,8 @@ export function damaDrawLimit(board: DamaBoard): number {
   const onlyKings = sides.every((side) => kings[side] === pieces[side]);
   if (onlyKings && fewest === 1 && most === 1) return 0;
   if (onlyKings && fewest === 1 && most === 2) return 10;
+  const equalKings = kings[DamaColor.LIGHT] === kings[DamaColor.DARK];
+  if (fewest === most && most <= FEW_PIECES && equalKings && kings[DamaColor.LIGHT] > 0) return 10;
   const weakHasKing = sides.some((side) => pieces[side] === fewest && kings[side] > 0);
   return fewest <= FEW_PIECES && weakHasKing ? 20 : 30;
 }

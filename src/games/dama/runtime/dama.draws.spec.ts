@@ -48,6 +48,26 @@ describe('Dama endgame draws', () => {
     expect(damaDrawLimit(board({ a1: 'L', c1: 'L', e1: 'l', g1: 'l', ...five }))).toBe(30);
   });
 
+  it('the same pieces and the same kings (3 or less each): 5 moves each', () => {
+    const pieces = { a1: 'L', c1: 'l', e1: 'l', h8: 'D', f8: 'd', d8: 'd' } as const;
+    expect(damaDrawLimit(board(pieces))).toBe(10);
+    expect(damaDrawLimit(board({ a1: 'L', c1: 'L', h8: 'D', f8: 'D' }))).toBe(10);
+    // Different kings, or no kings at all: as before.
+    expect(damaDrawLimit(board({ a1: 'L', c1: 'L', h8: 'D', f8: 'd' }))).toBe(20);
+    expect(damaDrawLimit(board({ a1: 'l', c1: 'l', h8: 'd', f8: 'd' }))).toBe(30);
+    // 4 each: the usual limit.
+    expect(damaDrawLimit(board({ ...pieces, g1: 'l', b8: 'd' }))).toBe(30);
+
+    const quiet = { a3: 'L', c1: 'l', e1: 'l', h8: 'D', f8: 'd', d8: 'd' } as const;
+    const ninth = move(position(quiet, { pliesSinceProgress: 8 }), 'light', ['a3', 'b2']);
+    expect(ninth.state.game).toMatchObject({ result: null, pliesSinceProgress: 9 });
+    const tenth = move(position(quiet, { pliesSinceProgress: 9 }), 'light', ['a3', 'b4']);
+    expect(tenth.state.game).toMatchObject({ result: 'DRAW', finishReason: 'DRAW_RULE' });
+    // A man's step starts the count again.
+    const man = move(position(quiet, { pliesSinceProgress: 9 }), 'light', ['e1', 'f2']);
+    expect(man.state.game).toMatchObject({ result: null, pliesSinceProgress: 0 });
+  });
+
   it('1 king against 3: a draw on exactly the 20th ply', () => {
     const pieces = { a1: 'L', h2: 'D', h4: 'D', h6: 'D' } as const;
     const nineteenth = move(position(pieces, { pliesSinceProgress: 18 }), 'light', ['a1', 'b2']);

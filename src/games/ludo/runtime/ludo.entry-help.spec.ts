@@ -6,27 +6,20 @@ import { CryptoDiceProvider, DiceProvider, FixedDiceProvider, SeededDiceProvider
 import {
   ENTRY_SIX_TICKETS,
   ENTRY_TICKETS,
-  LUDO_TURN_RULES,
-  LudoMatchPhase,
   LudoRulesVersion,
   LudoTokenState,
   assertValidLudoState,
   entryFace,
 } from '../domain';
-import { HeuristicBot, RandomBot, replayLudoSimulation, simulateLudoMatch } from '../simulation';
 import { LudoMatchRuntime, LudoRuntimeEvent, LudoRuntimeEventType as T } from './index';
 
 jest.mock('node:crypto', () => ({ ...jest.requireActual('node:crypto') }));
 
 /**
- * Help to get the first token out (ludo.entry-odds.ts) on the real runtime.
+ * DRAIN: matches created before the six help keep their help to get the first
+ * token out (ludo.entry-odds.ts). New matches: ludo.six-help.spec.ts.
  * Two players: red (p1, starts at global square 0) and yellow (p2, 26).
  */
-const VARIANTS: LudoRulesVersion[] = [
-  'LUDO_CLASSIC_V3',
-  'LUDO_NO_CAPTURE_V1',
-  'LUDO_MISSED_CAPTURE_V1',
-];
 type Pos = 'BASE' | 'HOME' | number;
 
 /** Fixed faces, remembering how each was asked for: 'fair' or the six tickets. */
@@ -75,6 +68,8 @@ function setup(o: {
     }),
   );
   const state = opening.getState();
+  delete state.game.sixHelp;
+  state.game.entryMisses = Object.fromEntries(ids.map((id) => [id, 0]));
   for (const player of state.game.players) {
     const positions = o.tokens?.[player.userId];
     if (!positions) continue;
@@ -175,13 +170,6 @@ describe('entry help: the published odds', () => {
 });
 
 describe('entry help: new and older matches', () => {
-  it('a new match starts everyone at 0 misses and is labelled for audit', () => {
-    const { game: g } = LUDO_GAME.create('m1', ['p1', 'p2', 'p3'], 'LUDO_CLASSIC_V3', {});
-    expect(g.entryMisses).toEqual({ p1: 0, p2: 0, p3: 0 });
-    expect(g.yardTries).toBeUndefined();
-    expect(LUDO_TURN_RULES).toBe('TRADITIONAL_ENTRY_HELP');
-  });
-
   it('a match created before the help (no counter) keeps a fair die', () => {
     const { rt } = setup({ faces: [] });
     const state = rt.getState();
@@ -374,27 +362,4 @@ describe('entry help: the same for everyone, through recovery and replay', () =>
     expect(dice.asked).toEqual([100, 100]);
     expect(game(rt).currentPlayerId).toBe('p2');
   });
-
-  it.each(VARIANTS.flatMap((rules) => [2, 3, 4].map((players) => [rules, players] as const)))(
-    '%s, %i players, goals 1 to 4: full matches finish and replay exactly',
-    (rules, players) => {
-      const ids = ['p1', 'p2', 'p3', 'p4'].slice(0, players);
-      for (const goal of [1, 2, 3, 4]) {
-        const result = simulateLudoMatch({
-          matchId: `eh-${rules}-${players}-${goal}`,
-          playerIds: ids,
-          bots: Object.fromEntries(
-            ids.map((id, i) => [
-              id,
-              i % 2 ? new RandomBot(goal * 9 + i) : new HeuristicBot(goal + i),
-            ]),
-          ),
-          rulesVersion: rules,
-          tokensToWin: goal,
-        });
-        expect(result.finalState.phase).toBe(LudoMatchPhase.FINISHED);
-        expect(() => replayLudoSimulation(result)).not.toThrow();
-      }
-    },
-  );
 });

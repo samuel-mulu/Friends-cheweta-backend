@@ -13,11 +13,12 @@ import {
 /**
  * Written to `Match.ruleset` for every new Ludo match, for audit only: these
  * are the only turn rules the engine plays (one normal roll per turn, only a
- * six brings a token out, with help to get the first token out, see
- * ludo.entry-odds.ts). Older rows may hold TRADITIONAL (no help), LEGACY (three
- * yard tries) or nothing; they no longer select any gameplay.
+ * six brings a token out, a six is likelier after turns without one, see
+ * ludo.entry-odds.ts). Older rows may hold TRADITIONAL_ENTRY_HELP (help until
+ * the first token is out), TRADITIONAL (no help), LEGACY (three yard tries) or
+ * nothing; they no longer select any gameplay.
  */
-export const LUDO_TURN_RULES = 'TRADITIONAL_ENTRY_HELP';
+export const LUDO_TURN_RULES = 'TRADITIONAL_SIX_HELP';
 
 /** No unfinished token on the board, at least one still in the yard (finished ones don't count). */
 export function isAllInYard(player: Pick<LudoPlayerState, 'tokens'>): boolean {
@@ -116,6 +117,10 @@ export function createInitialLudoState(
     legalTokenIds: [],
     winnerOrder: [],
     tokensToWin,
-    entryMisses: Object.fromEntries(players.map((player) => [player.userId, 0])),
+    sixHelp: {
+      misses: Object.fromEntries(players.map((player) => [player.userId, 0])),
+      out: [],
+      bonus: false,
+    },
   };
 }

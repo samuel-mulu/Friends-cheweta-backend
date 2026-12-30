@@ -16,7 +16,7 @@ accepts it only if it is one of the legal moves below.
 | Promotion | a man that **ends** its move on the far row becomes a king. Passing the far row mid-capture does not crown it. |
 | King | flies: slides any distance diagonally; captures an enemy at any distance on a clear line and may land on any empty square beyond it. |
 | Win | the opponent has no pieces, or no legal move (being blocked is a loss), or resigns. |
-| Draw | No capture and no man moving for the board's limit (`damaDrawLimit`): 1 king vs 1 king at once; 1 king vs 2 kings after 5 moves each; the side with fewer pieces has 3 or less with a king among them (equal counts: either side has a king) after 10 moves each; anything else after 15 moves each. Never while the side to move has a capture. Each player gets the stake back less the platform fee on it (the fee is shared). Matches started before this rule: 40 plies (20 each), full refund. |
+| Draw | No capture and no man moving for the board's limit (`damaDrawLimit`): 1 king vs 1 king at once; 1 king vs 2 kings after 5 moves each; the same pieces (3 or less each) and the same kings (at least 1 each) after 5 moves each; the side with fewer pieces has 3 or less with a king among them (equal counts: either side has a king) after 10 moves each; anything else after 15 moves each. Never while the side to move has a capture. Each player gets the stake back less the platform fee on it (the fee is shared). Matches started before this rule: 40 plies (20 each), full refund. |
 | Timer | per move (game mode setting). A timeout plays a legal move for the player and adds a strike; 3 strikes forfeit. |
 
 ## Types (rules versions)

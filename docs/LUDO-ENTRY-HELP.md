@@ -1,46 +1,40 @@
-# Ludo: help to get the first token out
+# Ludo: more sixes (six help)
 
 Every Ludo match created from this release on (free and paid) plays with this
-rule. Players see it in How to Play ("Help to get out").
+rule. Players see it in How to Play ("More sixes for everyone"). It replaces the
+help to get the first token out (24 December 2026).
 
 ## The rule
 
-Only a six brings a token out, one roll per turn, as before. While a player has
-no token out yet, each turn they miss a six raises the chance of a six on the
-roll that opens their next turn:
+The chance of a six on the roll that opens a player's turn rises with the number
+of such rolls since that player's last six:
 
-| Missed turns | 0 | 1 | 2 | 3 | 4 | 5 | 6 or more |
-|---|---|---|---|---|---|---|---|
-| Chance of a six | 1/6 | 1/6 | 20% | 25% | 30% | 35% | 40% |
+| Rolls without a six | 0 | 1 | 2 | 3 | 4 | 5 or more |
+|---|---|---|---|---|---|---|
+| No token out yet | 1/6 | 20% | 25% | 30% | 35% | 40% |
+| After the first token out | 1/6 | 20% | 25% | 30% | 35% | 35% |
 
-- The faces 1 to 5 share the rest equally. A six is never certain.
-- The help ends for good with the player's first token out (even if that token
-  is captured later or reaches home). Every other roll is a fair die, 1/6 per
-  face: the starting rolls (who goes first), bonus rolls, and all rolls after
-  the first token is out.
+- Any six (extra rolls too) starts again at 1/6. A six is never certain, and the
+  faces 1 to 5 share the rest equally.
+- Starting rolls and extra rolls (after a six, a capture or a token home) are a
+  fair die and never count as a miss.
+- "After the first token out" is for good, even if that token is captured.
 - The same for every player, bot and timeout. Nothing depends on the stake, the
-  account or the opponent.
+  account, the skill or the opponent.
 
 ## How it is built
 
-- Odds: `src/games/ludo/domain/ludo.entry-odds.ts`. An entry roll draws one of
-  600 equally likely tickets with `crypto.randomInt(600)`; the first N tickets
-  are a six (N = 100, 100, 120, 150, 180, 210, 240).
-- State: `entryMisses` (missed turns per player with no token out) in the match
-  state, saved with every checkpoint. A player's key is removed at their first
-  token out.
-- Audit: a helped roll's `DICE_ROLLED` event carries `sixTickets` (the odds
-  used). New matches store `Match.ruleset = 'TRADITIONAL_ENTRY_HELP'`.
-- Matches created before this release have no `entryMisses`: they finish with a
-  fair die for every roll.
+- Odds: `src/games/ludo/domain/ludo.entry-odds.ts` (`sixTicketsFor`). A turn-opening
+  roll draws one of 600 equally likely tickets with `crypto.randomInt(600)`.
+- State: `sixHelp` (`misses` per player, `out`, and `bonus` = the roll due is an
+  extra roll), saved with every checkpoint.
+- Audit: the `DICE_ROLLED` event of a turn-opening roll carries `sixTickets` (the
+  odds used). New matches store `Match.ruleset = 'TRADITIONAL_SIX_HELP'`.
+- Older matches finish under their own rule: with `entryMisses` (help until the
+  first token out), or with neither field (a fair die).
 
-## Effect (real engine, heuristic bots, 5,000 matches per case, 2026-12-24)
+## Effect
 
-| | Fair die | With the help |
-|---|---|---|
-| First token out within 6 turns | 67% | 81% |
-| Still no token out after 10 turns | 16% | 2.4% |
-| Average turns to get out | 6.0 | 4.2 |
-| Sixes after the first token is out | 16.7% | 16.7% |
-
-Turn-order win shares and captures per match did not change beyond noise.
+Real engine, heuristic bots, 30 December 2026: a six on 24.1-24.6% of
+turn-opening rolls (fair die: 16.7%); 99 of 100 waits for a six are 12 turns or
+less (20-23). Raw results: `ludo-entry-fairness-research/six-help-results-2026-12-30`.

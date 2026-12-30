@@ -14,6 +14,15 @@ function cloneState(state: LudoGameState): LudoGameState {
     legalTokenIds: [...state.legalTokenIds],
     winnerOrder: [...state.winnerOrder],
     ...(state.entryMisses ? { entryMisses: { ...state.entryMisses } } : {}),
+    ...(state.sixHelp
+      ? {
+          sixHelp: {
+            ...state.sixHelp,
+            misses: { ...state.sixHelp.misses },
+            out: [...state.sixHelp.out],
+          },
+        }
+      : {}),
   };
 }
 
@@ -55,7 +64,8 @@ export function applyLudoMove(
     }
   }
 
-  // The first token out ends a player's help for good.
+  // The first token out changes a player's odds for good.
+  if (next.sixHelp && !next.sixHelp.out.includes(playerId)) next.sixHelp.out.push(playerId);
   if (next.entryMisses) delete next.entryMisses[playerId];
 
   next.version += 1;

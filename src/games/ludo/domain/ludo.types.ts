@@ -74,12 +74,26 @@ export type LudoGameState = {
   /** @deprecated Drain only: rolls missed this turn under [yardTries]. */
   yardMisses?: number;
   /**
-   * Help to get the first token out (ludo.entry-odds.ts): missed turns
-   * (capped) per player with no token out yet. A player's key goes away with
+   * More sixes (ludo.entry-odds.ts). Absent on matches created before it.
+   */
+  sixHelp?: LudoSixHelp;
+  /**
+   * @deprecated Drain only: matches created before [sixHelp]. Help to get the
+   * first token out (ludo.entry-odds.ts): missed turns (capped) per player with no token out yet. A player's key goes away with
    * their first token out and never comes back. Absent on matches created
    * before this help existed: they keep a fair die for every roll.
    */
   entryMisses?: Record<string, number>;
+};
+
+/** What sets the odds of a six (ludo.entry-odds.ts). */
+export type LudoSixHelp = {
+  /** Turn-opening rolls since the player's last six (capped), per player. */
+  misses: Record<string, number>;
+  /** Players who have had a token out: for good, even if it is captured. */
+  out: string[];
+  /** The roll now due is an extra roll of the same turn: a fair die. */
+  bonus: boolean;
 };
 
 /** Why a move or roll earned another roll. */
