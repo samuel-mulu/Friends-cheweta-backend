@@ -27,8 +27,26 @@ describe('Dama endgame draws', () => {
     expect(damaDrawLimit(initialBoard())).toBe(30);
     expect(damaDrawLimit(board({ a1: 'L', h8: 'D' }))).toBe(0);
     expect(damaDrawLimit(board({ a1: 'L', h2: 'D', h4: 'D' }))).toBe(10);
-    expect(damaDrawLimit(board({ a1: 'L', h2: 'D', h4: 'D', g7: 'D' }))).toBe(30);
-    expect(damaDrawLimit(board({ a1: 'L', h2: 'D', c3: 'l' }))).toBe(30); // a man can still move
+  });
+
+  it('a side with 3 pieces or less and a king: 10 moves each, whatever the other has', () => {
+    const five = { h2: 'd', h4: 'd', h6: 'd', g7: 'D', e7: 'd' } as const;
+    expect(damaDrawLimit(board({ a1: 'L', h2: 'D', h4: 'D', g7: 'D' }))).toBe(20);
+    expect(damaDrawLimit(board({ a1: 'L', h2: 'D', c3: 'l' }))).toBe(20);
+    expect(damaDrawLimit(board({ a1: 'L', c1: 'l', e1: 'l', ...five }))).toBe(20);
+    // Equal counts: a king on either side.
+    expect(damaDrawLimit(board({ a1: 'l', c1: 'l', h2: 'D', h4: 'd' }))).toBe(20);
+    // No king on the smaller side, or 4 pieces left: the usual limit.
+    expect(damaDrawLimit(board({ a1: 'l', c1: 'l', e1: 'l', ...five }))).toBe(30);
+    expect(damaDrawLimit(board({ a1: 'L', c1: 'L', e1: 'l', g1: 'l', ...five }))).toBe(30);
+  });
+
+  it('1 king against 3: a draw on exactly the 20th ply', () => {
+    const pieces = { a1: 'L', h2: 'D', h4: 'D', h6: 'D' } as const;
+    const nineteenth = move(position(pieces, { pliesSinceProgress: 18 }), 'light', ['a1', 'b2']);
+    expect(nineteenth.state.game).toMatchObject({ result: null, pliesSinceProgress: 19 });
+    const twentieth = move(position(pieces, { pliesSinceProgress: 19 }), 'light', ['a1', 'b2']);
+    expect(twentieth.state.game).toMatchObject({ result: 'DRAW', finishReason: 'DRAW_RULE' });
   });
 
   it('new matches start with the usual limit (15 moves each)', () => {
