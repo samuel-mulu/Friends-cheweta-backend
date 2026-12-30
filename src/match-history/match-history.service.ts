@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -14,6 +15,14 @@ export type VersionedState = { game: { version: number } };
 export type RecordedEvent = { type: string; version: number };
 export type DurableCommand = { fingerprint: string | null; resultingVersion: number };
 export type CommandAdmission = { checkpointMatches: boolean; command: DurableCommand | null };
+
+/** What a player's own history shows; an absent filter shows everything. */
+export type MatchFilters = {
+  /** Game code, e.g. LUDO. */
+  game?: string;
+  result?: 'won' | 'lost';
+  players?: 'human' | 'practice';
+};
 
 const EVENTS_PER_VERSION = 1_000;
 
@@ -60,6 +69,32 @@ function canonicalJson(value: unknown): string {
         )
       : item,
   );
+}
+
+/** A stored runtime state without its server-only part. */
+function withoutSecret(state: Prisma.JsonValue): Prisma.JsonValue {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return state;
+  const visible = { ...state };
+  delete visible.secret;
+  return visible;
+}
+
+/**
+ * An event as the app plays it back: without the choices a player had
+ * (`legalMoves`) and what the row already says, so a long match stays a small
+ * download on mobile data. Admins get the full record.
+ */
+function playbackEvent(event: {
+  sequence: number;
+  version: number;
+  type: string;
+  payload: Prisma.JsonValue;
+  createdAt: Date;
+}) {
+  const { sequence, version, type, createdAt } = event;
+  const payload = { ...(event.payload as Prisma.JsonObject) };
+  for (const key of ['matchId', 'version', 'type', 'legalMoves']) delete payload[key];
+  return { sequence, version, type, createdAt, payload };
 }
 
 @Injectable()
@@ -215,9 +250,9 @@ export class MatchHistoryService {
     return row ? (row.state as unknown as TState) : null;
   }
 
-  async listMine(userId: string, limit = 20, cursor?: string) {
+  async listMine(userId: string, limit = 20, cursor?: string, filters: MatchFilters = {}) {
     const rows = await this.prisma.match.findMany({
-      where: { participants: { some: { userId } } },
+      where: this.mineWhere(userId, filters),
       include: {
         game: { select: { code: true, name: true } },
         gameMode: { select: { code: true, name: true } },
@@ -244,6 +279,28 @@ export class MatchHistoryService {
     };
   }
 
+  private mineWhere(userId: string, filters: MatchFilters): Prisma.MatchWhereInput {
+    const { game, result, players } = filters;
+    // Won/lost follow the settled position: draws and refunds are neither.
+    const mine: Prisma.MatchParticipantWhereInput = {
+      userId,
+      ...(result === 'won' ? { resultPosition: 1 } : {}),
+      ...(result === 'lost'
+        ? { OR: [{ resultPosition: null }, { resultPosition: { gt: 1 } }] }
+        : {}),
+    };
+    return {
+      participants: { some: mine },
+      ...(result ? { status: MatchStatus.FINISHED, isDraw: false } : {}),
+      ...(game ? { game: { code: game } } : {}),
+      ...(players === 'practice' ? { source: MatchSource.PRACTICE } : {}),
+      // Old matches have no source; SQL's `<>` alone would drop them.
+      ...(players === 'human'
+        ? { OR: [{ source: null }, { source: { not: MatchSource.PRACTICE } }] }
+        : {}),
+    };
+  }
+
   async getMatch(matchId: string, requester: { id: string; role: UserRole }) {
     await this.assertCanRead(matchId, requester);
     const match = await this.prisma.match.findUnique({
@@ -264,8 +321,19 @@ export class MatchHistoryService {
     return this.serializeMatch(match);
   }
 
+  /**
+   * Every move of a match, to play it back. Players only get it once the match
+   * is over, and nobody gets the runtime's `secret` (Karta's deck seed): with
+   * it a player could know the next cards.
+   */
   async replay(matchId: string, requester: { id: string; role: UserRole }) {
-    await this.assertCanRead(matchId, requester);
+    const status = await this.assertCanRead(matchId, requester);
+    if (requester.role !== UserRole.ADMIN && !CLOSED_STATUSES.includes(status)) {
+      throw new ConflictException({
+        code: 'MATCH_NOT_FINISHED',
+        message: 'The replay is ready when the match is over.',
+      });
+    }
     const [match, events, checkpoint] = await Promise.all([
       this.prisma.match.findUnique({
         where: { id: matchId },
@@ -290,9 +358,13 @@ export class MatchHistoryService {
       throw new NotFoundException({ code: 'MATCH_NOT_FOUND', message: 'Match not found.' });
     return {
       match: this.serializeMatch(match),
-      events,
+      events: requester.role === UserRole.ADMIN ? events : events.map(playbackEvent),
       checkpoint: checkpoint
-        ? { version: checkpoint.version, state: checkpoint.state, updatedAt: checkpoint.updatedAt }
+        ? {
+            version: checkpoint.version,
+            state: withoutSecret(checkpoint.state),
+            updatedAt: checkpoint.updatedAt,
+          }
         : null,
     };
   }
@@ -321,14 +393,18 @@ export class MatchHistoryService {
     return rows.map((row) => this.serializeMatch(row));
   }
 
-  private async assertCanRead(matchId: string, requester: { id: string; role: UserRole }) {
+  /** Returns the match status, for callers that also depend on it. */
+  private async assertCanRead(
+    matchId: string,
+    requester: { id: string; role: UserRole },
+  ): Promise<MatchStatus> {
     const match = await this.prisma.match.findUnique({
       where: { id: matchId },
-      select: { id: true },
+      select: { status: true },
     });
     if (!match)
       throw new NotFoundException({ code: 'MATCH_NOT_FOUND', message: 'Match not found.' });
-    if (requester.role === UserRole.ADMIN) return;
+    if (requester.role === UserRole.ADMIN) return match.status;
     const participant = await this.prisma.matchParticipant.findUnique({
       where: { matchId_userId: { matchId, userId: requester.id } },
       select: { id: true },
@@ -338,6 +414,7 @@ export class MatchHistoryService {
         code: 'MATCH_ACCESS_DENIED',
         message: 'You are not part of this match.',
       });
+    return match.status;
   }
 
   /**

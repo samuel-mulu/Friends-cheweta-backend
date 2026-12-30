@@ -20,7 +20,7 @@ export const LUDO_MOTION_FIELDS: readonly LudoMotionField[] = [
   { key: 'stepSeconds', label: 'One square (hop)', group: 'Moves', default: 0.19, min: 0.08, max: 0.6, unit: 's', hint: 'A 6-square move takes 6 hops plus the landing.' },
   { key: 'settleSeconds', label: 'Landing settle', group: 'Moves', default: 0.16, min: 0, max: 0.6, unit: 's', hint: 'The token settles on its square after the last hop.' },
   { key: 'diceSeconds', label: 'Dice roll', group: 'Moves', default: 0.65, min: 0.3, max: 2, unit: 's', hint: 'The die tumbles before its face shows.' },
-  { key: 'homeSeconds', label: 'Token reaches home', group: 'Moves', default: 0.7, min: 0.2, max: 2, unit: 's', hint: 'The burst when a token arrives home.' },
+  { key: 'homeSeconds', label: 'Token reaches home', group: 'Moves', default: 0.7, min: 0.2, max: 2, unit: 's', hint: 'Older apps only: the burst when a token arrives home. New apps have none.' },
   { key: 'captureHitSeconds', label: 'Send-back: hit', group: 'Send-back', default: 0.25, min: 0, max: 1, unit: 's', hint: 'The captured token shakes before it leaves.' },
   { key: 'captureFlightSeconds', label: 'Send-back: flight home', group: 'Send-back', default: 0.8, min: 0.2, max: 2, unit: 's', hint: 'The captured token arcs back to its yard.' },
   { key: 'turnSeconds', label: 'Turn passes', group: 'Turns', default: 0.35, min: 0, max: 1.5, unit: 's', hint: 'A beat before the next player is highlighted.' },

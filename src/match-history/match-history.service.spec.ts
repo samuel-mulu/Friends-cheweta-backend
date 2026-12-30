@@ -1,4 +1,4 @@
-import { MatchSource, MatchStatus } from '../generated/prisma/enums';
+import { MatchSource, MatchStatus, UserRole } from '../generated/prisma/enums';
 import { MatchHistoryService } from './match-history.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,6 +51,115 @@ describe('MatchHistoryService.pruneEvents', () => {
     await service.pruneEvents();
     expect(findMany).toHaveBeenCalledTimes(20);
     expect(deleteMany).toHaveBeenCalledTimes(20);
+  });
+});
+
+function replayHarness(status: MatchStatus) {
+  const state = { game: { version: 7 }, secret: { seed: 'deck-order' } };
+  return new MatchHistoryService({
+    match: {
+      findUnique: jest.fn(async () => ({
+        id: 'm',
+        status,
+        stakeAmountMinor: 0n,
+        settlement: null,
+      })),
+    },
+    matchParticipant: { findUnique: jest.fn(async () => ({ id: 'p' })) },
+    matchEvent: {
+      findMany: jest.fn(async () => [
+        {
+          id: 'e',
+          commandId: 'c',
+          sequence: 7000,
+          version: 7,
+          type: 'CARD_FLIPPED',
+          createdAt: new Date(0),
+          payload: { type: 'CARD_FLIPPED', matchId: 'm', version: 7, card: '10H', legalMoves: [] },
+        },
+      ]),
+    },
+    matchCheckpoint: {
+      findUnique: jest.fn(async () => ({ version: 7, state, updatedAt: new Date(0) })),
+    },
+  } as any);
+}
+
+describe('MatchHistoryService.replay', () => {
+  const player = { id: 'a', role: UserRole.PLAYER };
+
+  it.each([MatchStatus.READY, MatchStatus.PLAYING, MatchStatus.FINISHING])(
+    'refuses a player while the match is %s',
+    async (status) => {
+      await expect(replayHarness(status).replay('m', player)).rejects.toMatchObject({
+        response: { code: 'MATCH_NOT_FINISHED' },
+      });
+    },
+  );
+
+  it.each([
+    [MatchStatus.FINISHED, player],
+    [MatchStatus.PLAYING, { id: 'admin', role: UserRole.ADMIN }],
+  ])('never includes the deck secret (%s)', async (status, requester) => {
+    const replay = await replayHarness(status).replay('m', requester);
+    expect(replay.checkpoint?.state).toEqual({ game: { version: 7 } });
+    expect(JSON.stringify(replay)).not.toContain('deck-order');
+  });
+});
+
+describe('MatchHistoryService.replay download', () => {
+  it('sends a player only what playback needs', async () => {
+    // Same harness data as above, asked for by a player after the match.
+    const events = (
+      await replayHarness(MatchStatus.FINISHED).replay('m', { id: 'a', role: UserRole.PLAYER })
+    ).events;
+    expect(events).toEqual([
+      {
+        sequence: 7000,
+        version: 7,
+        type: 'CARD_FLIPPED',
+        createdAt: new Date(0),
+        payload: { card: '10H' },
+      },
+    ]);
+  });
+});
+
+describe('MatchHistoryService.listMine', () => {
+  async function whereFor(filters?: any) {
+    const findMany = jest.fn(async (_args: any) => []);
+    await new MatchHistoryService({ match: { findMany } } as any).listMine(
+      'me',
+      20,
+      undefined,
+      filters,
+    );
+    return findMany.mock.calls[0][0].where;
+  }
+
+  it('shows every match without filters (older apps)', async () => {
+    expect(await whereFor()).toEqual({ participants: { some: { userId: 'me' } } });
+  });
+
+  it('combines game, result and players', async () => {
+    expect(await whereFor({ game: 'LUDO', result: 'won', players: 'practice' })).toEqual({
+      participants: { some: { userId: 'me', resultPosition: 1 } },
+      status: MatchStatus.FINISHED,
+      isDraw: false,
+      game: { code: 'LUDO' },
+      source: MatchSource.PRACTICE,
+    });
+  });
+
+  it('counts an unplaced player as lost, and keeps old matches without a source', async () => {
+    expect(await whereFor({ result: 'lost', players: 'human' })).toEqual({
+      participants: {
+        some: { userId: 'me', OR: [{ resultPosition: null }, { resultPosition: { gt: 1 } }] },
+      },
+      status: MatchStatus.FINISHED,
+      isDraw: false,
+      OR: [{ source: null }, { source: { not: MatchSource.PRACTICE } }],
+    });
   });
 });
 

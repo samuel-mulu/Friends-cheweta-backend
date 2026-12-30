@@ -402,7 +402,8 @@ describeDb('Ludo command admission on PostgreSQL and Redis', () => {
     expect(await store.getPending(id)).toEqual([]);
     expect(dice).toHaveBeenCalledTimes(1);
     expect(published).toHaveBeenCalledTimes(1);
-    const replay = await history.replay(id, { id: a, role: UserRole.PLAYER });
+    // The match is still running: only an admin may read its moves.
+    const replay = await history.replay(id, { id: a, role: UserRole.ADMIN });
     expect(replay.events).toHaveLength(1);
     expect(replay.events[0]).toMatchObject({ type: 'STARTING_ROLL', payload: { diceValue: 5 } });
     expect(replay.events[0]).not.toHaveProperty('commandFingerprint');
