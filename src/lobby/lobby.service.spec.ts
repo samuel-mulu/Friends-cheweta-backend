@@ -4,7 +4,11 @@ import { LobbyService } from './lobby.service';
 
 const MODE = 'mode-1';
 
-async function createHarness(gameCode?: string, config?: Record<string, unknown>) {
+async function createHarness(
+  gameCode?: string,
+  config?: Record<string, unknown>,
+  rulesVersion?: string,
+) {
   const { redis, cleanup } = await createTestRedis();
   const committedUsers = new Set<string>();
   const balances = new Map<string, bigint>();
@@ -16,6 +20,7 @@ async function createHarness(gameCode?: string, config?: Record<string, unknown>
         name: 'Ludo',
         stakeAmountMinor: 100n,
         enabled: true,
+        rulesVersion,
         game: { enabled: true, code: gameCode },
       })),
     },
@@ -131,6 +136,20 @@ describe('LobbyService: paid games need an app that shows the current rules (rea
 
       await h.service.recordClient('B', [feature]);
       await expect(h.service.assertCanPlay(['A', 'B'], MODE)).resolves.toBeDefined();
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it('Dama with free capture also needs an app that has it', async () => {
+    const h = await createHarness('DAMA', {}, 'DAMA_ET_FREE_V1');
+    try {
+      await h.service.recordClient('A', ['dama-draws']);
+      await expect(h.service.assertCanPlay(['A'], MODE)).rejects.toMatchObject({
+        response: { code: 'APP_UPDATE_REQUIRED' },
+      });
+      await h.service.recordClient('A', ['dama-draws', 'dama-free-capture']);
+      await expect(h.service.assertCanPlay(['A'], MODE)).resolves.toBeDefined();
     } finally {
       await h.cleanup();
     }

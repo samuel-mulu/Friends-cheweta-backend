@@ -36,6 +36,29 @@ for ታንከኛ, `DAMA_CUSTOM_<amt>_FWD` for እግረኛ); practice takes the 
 "Huffing" (blowing away a piece that failed to capture) does not apply online:
 illegal moves are impossible and the app highlights pieces that must capture.
 
+### Free capture (መብላት በምርጫ)
+
+Players choose in the lobby, for either type: compulsory capture (መብላት ግዴታ,
+everything above) or free capture. They only meet players who chose the same.
+
+| Type | Free-capture version |
+|---|---|
+| ታንከኛ | `DAMA_ET_FREE_V1` |
+| እግረኛ | `DAMA_ET_FORWARD_FREE_V1` |
+
+- A capture never has to be played: any quiet move is legal too, with no penalty.
+- There is no "take the most", and a multi-capture may stop after any jump. A
+  man that stops on the far row is crowned.
+- Draw: at the board's limit, a player who has a capture gets one last turn to
+  play it. Not capturing then is a draw.
+- The app sends the whole path in one move. If the time is nearly up in the
+  middle of a multi-capture it sends the jumps already made. If the phone is
+  offline by then, the timeout plays an automatic move as usual.
+- No admin stake is needed: `DAMA_CUSTOM_<amt>_FREE` / `DAMA_CUSTOM_<amt>_FWD_FREE`
+  are modelled on a catalog stake of the same type. Admin stakes work too.
+- Money games need an app with the `dama-free-capture` feature
+  (`PAID_RULES_FEATURES`); the lobby snapshot says `freeCapture: true`.
+
 ## Wire format
 
 - Board: a 64-character string, `.` empty, `l`/`L` light man/king, `d`/`D` dark man/king.

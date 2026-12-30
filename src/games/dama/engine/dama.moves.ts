@@ -17,6 +17,7 @@ import {
   DamaMove,
   DamaRulesVersion,
   EMPTY,
+  captureIsFree,
   menCaptureBackward,
 } from '../domain/dama.types';
 
@@ -25,7 +26,9 @@ import {
  * - capturing is compulsory, and only the sequences that capture the most
  *   pieces are legal (each piece counts 1, kings included);
  * - otherwise the quiet moves (men one step forward, kings slide any distance).
- * Under DAMA_ET_FORWARD_V1 men capture forward only; kings are unchanged.
+ * Under እግረኛ rules men capture forward only; kings are unchanged.
+ * Under free-capture rules every quiet move is legal too, and so is every
+ * capture stopped after any of its jumps (no "take the most").
  */
 export function legalMoves(
   board: DamaBoard,
@@ -33,13 +36,14 @@ export function legalMoves(
   rules: DamaRulesVersion = DAMA_ET_V1,
 ): DamaMove[] {
   const backward = menCaptureBackward(rules);
+  const free = captureIsFree(rules);
   const captures: DamaMove[] = [];
   for (let square = 0; square < 64; square += 1) {
     if (colorOf(board[square]) === color) {
-      captures.push(...captureSequences(board, square, backward));
+      captures.push(...captureSequences(board, square, backward, free));
     }
   }
-  if (captures.length > 0) {
+  if (captures.length > 0 && !free) {
     const most = Math.max(...captures.map((move) => move.captured.length));
     return captures.filter((move) => move.captured.length === most);
   }
@@ -48,10 +52,10 @@ export function legalMoves(
   for (let square = 0; square < 64; square += 1) {
     if (colorOf(board[square]) === color) quiet.push(...quietMoves(board, square));
   }
-  return quiet;
+  return [...captures, ...quiet];
 }
 
-/** The pieces that may move now (all must-capture pieces when a capture exists). */
+/** The pieces that may move now (under compulsory capture, only those that must capture). */
 export function movableSquares(moves: DamaMove[]): number[] {
   return [...new Set(moves.map((move) => move.path[0]))];
 }
@@ -80,8 +84,14 @@ function quietMoves(board: DamaBoard, from: number): DamaMove[] {
  * move ends (they block and can't be jumped twice). A man that passes the far
  * row mid-capture keeps capturing as a man; it is crowned only if it ends there.
  * With `menBackward` false a man only jumps forward (every jump of the chain).
+ * With `partial` the sequences stopped early are included as well.
  */
-function captureSequences(board: DamaBoard, from: number, menBackward: boolean): DamaMove[] {
+function captureSequences(
+  board: DamaBoard,
+  from: number,
+  menBackward: boolean,
+  partial: boolean,
+): DamaMove[] {
   const piece = board[from];
   const color = colorOf(piece)!;
   const king = isKing(piece);
@@ -118,7 +128,7 @@ function captureSequences(board: DamaBoard, from: number, menBackward: boolean):
         col += dCol;
       }
     }
-    if (!extended && captured.length > 0) results.push({ path, captured });
+    if ((partial || !extended) && captured.length > 0) results.push({ path, captured });
   };
 
   search(from, [from], []);

@@ -1,4 +1,11 @@
-import { DamaCell, assertValidDamaState, boardFrom, damaDrawLimit, initialBoard } from '../domain';
+import {
+  DAMA_ET_FREE_V1,
+  DamaCell,
+  assertValidDamaState,
+  boardFrom,
+  damaDrawLimit,
+  initialBoard,
+} from '../domain';
 import { DamaMatchRuntimeState, DamaRuntimeEventType } from './dama.runtime.types';
 import { createDamaMatch, executeDamaCommand } from './dama.match-runtime';
 
@@ -91,6 +98,18 @@ describe('Dama endgame draws', () => {
     expect(result.state.game.result).toBeNull();
     expect(result.state.game.drawLimit).toBeUndefined();
     expect(result.events[0].drawLimit).toBeUndefined();
+  });
+
+  it('free capture: one last chance to capture at the limit, then a draw', () => {
+    // Light takes b2 and lands in front of the dark king: 1 king against 1.
+    const start = position({ a1: 'L', b2: 'd', h8: 'D' }, { rulesVersion: DAMA_ET_FREE_V1 });
+    const offered = move(start, 'light', ['a1', 'c3']);
+    expect(offered.state.game.result).toBeNull();
+    expect(move(offered.state, 'dark', ['h8', 'b2']).state.game.result).toBe('WIN');
+    expect(move(offered.state, 'dark', ['h8', 'g7']).state.game).toMatchObject({
+      result: 'DRAW',
+      finishReason: 'DRAW_RULE',
+    });
   });
 
   it('refuses a broken limit', () => {

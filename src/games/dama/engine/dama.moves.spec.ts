@@ -1,5 +1,7 @@
 import {
+  DAMA_ET_FORWARD_FREE_V1,
   DAMA_ET_FORWARD_V1,
+  DAMA_ET_FREE_V1,
   DAMA_ET_V1,
   DamaCell,
   DamaColor,
@@ -172,5 +174,55 @@ describe('Dama moves (DAMA_ET_FORWARD_V1, እግረኛ)', () => {
       paths(['c3', 'b2', 'a1'].map((to) => ({ path: [sq('h8'), sq(to)] }))),
     );
     expect(moves.every((move) => move.captured[0] === sq('d4'))).toBe(true);
+  });
+});
+
+describe('Dama moves with free capture (መብላት በምርጫ)', () => {
+  const free = (pieces: Record<string, DamaCell>) =>
+    legalMoves(board(pieces), DamaColor.LIGHT, DAMA_ET_FREE_V1);
+
+  it('a capture may be declined: quiet moves of every piece stay legal', () => {
+    expect(paths(free({ c3: 'l', a3: 'l', d4: 'd' }))).toEqual(
+      paths([
+        { path: [sq('c3'), sq('e5')] },
+        { path: [sq('c3'), sq('b4')] },
+        { path: [sq('a3'), sq('b4')] },
+      ]),
+    );
+  });
+
+  it('a multi-capture may stop after any jump', () => {
+    const captures = free({ c3: 'l', d4: 'd', f6: 'd' }).filter((move) => move.captured.length);
+    expect(captures).toHaveLength(2);
+    expect(captures).toEqual(
+      expect.arrayContaining([
+        { path: [sq('c3'), sq('e5')], captured: [sq('d4')] },
+        { path: [sq('c3'), sq('e5'), sq('g7')], captured: [sq('d4'), sq('f6')] },
+      ]),
+    );
+  });
+
+  it('smaller captures are legal next to bigger ones', () => {
+    const captures = free({ c3: 'l', d4: 'd', f6: 'd', a3: 'l', b4: 'd' }).filter(
+      (move) => move.captured.length,
+    );
+    expect(paths(captures)).toEqual(
+      paths([
+        { path: [sq('c3'), sq('e5')] },
+        { path: [sq('c3'), sq('e5'), sq('g7')] },
+        { path: [sq('c3'), sq('a5')] },
+        { path: [sq('a3'), sq('c5')] },
+        { path: [sq('a3'), sq('c5'), sq('e3')] },
+      ]),
+    );
+  });
+
+  it('keeps the type: men of እግረኛ still capture forward only', () => {
+    const pieces = { e5: 'l', d4: 'd' } as const;
+    const captures = (moves: { captured: number[] }[]) => moves.filter((m) => m.captured.length);
+    expect(captures(free(pieces))).toHaveLength(1);
+    expect(
+      captures(legalMoves(board(pieces), DamaColor.LIGHT, DAMA_ET_FORWARD_FREE_V1)),
+    ).toHaveLength(0);
   });
 });

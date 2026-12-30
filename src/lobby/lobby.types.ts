@@ -13,6 +13,8 @@ export const CUSTOM_STAKE_MAX_MINOR = 1_000_000;
  */
 export const CUSTOM_CODE_SUFFIX: Readonly<Record<string, string>> = {
   DAMA_ET_FORWARD_V1: 'FWD',
+  DAMA_ET_FREE_V1: 'FREE',
+  DAMA_ET_FORWARD_FREE_V1: 'FWD_FREE',
   LUDO_NO_CAPTURE_V1: 'NOCAP',
   LUDO_MISSED_CAPTURE_V1: 'MISS',
 };

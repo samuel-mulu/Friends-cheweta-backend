@@ -225,6 +225,23 @@ describe('LobbyService game lobby (every stake of a game)', () => {
       ).rejects.toMatchObject({ response: { code: 'LOBBY_MODE_DISABLED' } });
     });
 
+    it('free capture needs no stake of its own: modelled on the same type', async () => {
+      const base = { ...h.modes[0], id: 'tank-10', code: 'T10', rulesVersion: 'DAMA_ET_V1' };
+      h.modes.push(base);
+      // Even at an amount the compulsory type has: never that stake.
+      const free = await h.lobby.joinGame('A', 'LUDO', undefined, 1000, 'DAMA_ET_FREE_V1');
+      expect(free.gameModeId).toBe('custom-1000');
+      expect(h.prisma.gameMode.upsert).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: { code: 'LUDO_CUSTOM_1000_FREE' },
+          create: expect.objectContaining({ rulesVersion: 'DAMA_ET_FREE_V1', custom: true }),
+        }),
+      );
+      expect((await h.lobby.joinGame('B', 'LUDO', undefined, 1000, 'DAMA_ET_V1')).gameModeId).toBe(
+        'tank-10',
+      );
+    });
+
     it('players make a 3–4 player room stake from the 1v1 one: no admin stake per size', async () => {
       const mine = await h.lobby.joinGame('A', 'LUDO', undefined, 1000, undefined, 4);
       expect(mine.gameModeId).toBe('custom-1000');

@@ -8,6 +8,7 @@ import {
   DamaPhase,
   DamaRulesVersion,
   assertValidDamaState,
+  captureIsFree,
   countPieces,
   damaDrawLimit,
   initialBoard,
@@ -181,12 +182,14 @@ function resign(state: DamaMatchRuntimeState, command: DamaResignCommand): DamaR
 /**
  * The draw rule. New matches: their board's limit, and never while the side
  * to move has a capture (it might win). Older matches: 40 plies.
+ * Under free capture that player gets this one chance: declining it (the count
+ * goes past the limit) is a draw, else unused captures would keep a game alive.
  */
 function isDrawn(game: DamaGameState, replies: DamaMove[]): boolean {
   if (game.drawLimit === undefined) return game.pliesSinceProgress >= DAMA_DRAW_PLIES;
-  return (
-    game.pliesSinceProgress >= game.drawLimit && !replies.some((reply) => reply.captured.length > 0)
-  );
+  if (game.pliesSinceProgress < game.drawLimit) return false;
+  if (captureIsFree(game.rulesVersion) && game.pliesSinceProgress > game.drawLimit) return true;
+  return !replies.some((reply) => reply.captured.length > 0);
 }
 
 /** `winnerId` null means a draw. */

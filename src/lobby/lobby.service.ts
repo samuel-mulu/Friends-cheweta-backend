@@ -11,7 +11,12 @@ import { COMMITTED_MATCH_STATUSES, RECOVERABLE_MATCH_STATUSES } from '../common/
 import { UserStatus } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { ALL_STAKE_RULES, isAutoTable, isRoomSize } from '../gaming/player-counts';
+import {
+  ALL_STAKE_RULES,
+  STAKE_RULES_BASE,
+  isAutoTable,
+  isRoomSize,
+} from '../gaming/player-counts';
 import { playersChooseColors, toColorWish } from '../games/ludo/domain/ludo.colors';
 import { LobbyRooms } from './lobby-rooms';
 import {
@@ -57,7 +62,14 @@ export const PAID_GAME_FEATURES: Readonly<Record<string, string>> = {
   LUDO: 'ludo-entry-help',
   DAMA: 'dama-draws',
 };
-const KNOWN_FEATURES = Object.values(PAID_GAME_FEATURES);
+/** The same per rules version, for a type only newer apps can play. */
+export const PAID_RULES_FEATURES: Readonly<Record<string, string>> = {
+  DAMA_ET_FREE_V1: 'dama-free-capture',
+  DAMA_ET_FORWARD_FREE_V1: 'dama-free-capture',
+};
+const KNOWN_FEATURES = [
+  ...new Set([...Object.values(PAID_GAME_FEATURES), ...Object.values(PAID_RULES_FEATURES)]),
+];
 const CLIENT_FEATURES_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 @Injectable()
@@ -226,6 +238,8 @@ export class LobbyService {
       // For apps from December 2026 and earlier, which read the yard rule
       // from here (absent = "three tries"). Always one roll now.
       ...(game.code === 'LUDO' ? { ludoYardTries: 1 } : {}),
+      // This server plays Dama with free capture: apps offer it only then.
+      ...(game.code === 'DAMA' ? { freeCapture: true } : {}),
     };
   }
 
@@ -280,7 +294,8 @@ export class LobbyService {
    * The stake for an amount a player typed: the catalog stake if one has that
    * amount, else a custom stake (created once, shared by everyone choosing
    * it), modelled on the game's smallest catalog stake of `rulesVersion` (any
-   * rules when not given). The player must hold the amount.
+   * rules when not given). A type without catalog stakes of its own may be
+   * modelled on another's (STAKE_RULES_BASE). The player must hold the amount.
    */
   private async customStake(
     game: Awaited<ReturnType<LobbyService['requireGame']>>,
@@ -289,7 +304,10 @@ export class LobbyService {
     rulesVersion?: string,
     playerCount = 2,
   ) {
-    const ofType = game.modes.filter((mode) => !rulesVersion || mode.rulesVersion === rulesVersion);
+    const own = game.modes.filter((mode) => !rulesVersion || mode.rulesVersion === rulesVersion);
+    const base = rulesVersion ? STAKE_RULES_BASE[rulesVersion] : undefined;
+    const ofType =
+      own.length > 0 || !base ? own : game.modes.filter((mode) => mode.rulesVersion === base);
     const sized = ofType.filter((mode) => mode.playerCount === playerCount);
     // A room size players choose themselves: modelled on the type's 1v1 stake.
     const ofRules =
@@ -324,12 +342,16 @@ export class LobbyService {
         message: 'Available wallet balance is below the game stake.',
       });
     }
-    const listed = sized.find((mode) => mode.stakeAmountMinor === amount);
+    const rules = rulesVersion ?? ofRules[0].rulesVersion;
+    const listed = sized.find(
+      (mode) =>
+        mode.stakeAmountMinor === amount && (!rulesVersion || mode.rulesVersion === rulesVersion),
+    );
     if (listed) return listed;
 
     const template = ofRules[0];
     // Existing custom codes stay as they were; other types get their own.
-    const suffix = CUSTOM_CODE_SUFFIX[template.rulesVersion];
+    const suffix = CUSTOM_CODE_SUFFIX[rules];
     // 1v1 codes stay as they were; bigger tables say their size.
     const size = playerCount > 2 ? `${playerCount}P_` : '';
     const code = `${game.code}_${size}CUSTOM_${amountMinor}${suffix ? `_${suffix}` : ''}`;
@@ -345,7 +367,7 @@ export class LobbyService {
         platformFeeBps: template.platformFeeBps,
         goalFeeBps: template.goalFeeBps,
         turnDurationSeconds: template.turnDurationSeconds,
-        rulesVersion: template.rulesVersion,
+        rulesVersion: rules,
         custom: true,
       },
     });
@@ -616,12 +638,14 @@ export class LobbyService {
    */
   private async assertClients(
     userIds: string[],
-    game: { code: string; name: string },
+    { game, rulesVersion }: { game: { code: string; name: string }; rulesVersion: string },
   ): Promise<void> {
-    const feature = PAID_GAME_FEATURES[game.code];
-    if (!feature) return;
+    const needed = [PAID_GAME_FEATURES[game.code], PAID_RULES_FEATURES[rulesVersion]].filter(
+      Boolean,
+    );
+    if (needed.length === 0) return;
     const known = await this.redis.raw().mGet(userIds.map((id) => this.clientKey(id)));
-    if (known.every((features) => features?.split(',').includes(feature))) return;
+    if (known.every((has) => needed.every((f) => has?.split(',').includes(f)))) return;
     throw new ConflictException({
       code: 'APP_UPDATE_REQUIRED',
       message:
@@ -642,7 +666,7 @@ export class LobbyService {
    */
   async assertCanPlay(userIds: string[], gameModeId: string) {
     const mode = await this.assertMode(gameModeId);
-    await this.assertClients(userIds, mode.game);
+    await this.assertClients(userIds, mode);
     const users = await this.prisma.user.findMany({
       where: { id: { in: userIds } },
       select: { id: true, status: true, wallet: { select: { availableBalance: true } } },

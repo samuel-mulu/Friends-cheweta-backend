@@ -1,4 +1,4 @@
-import { DAMA_RULES_VERSIONS } from '../games/dama/domain/dama.types';
+import { DAMA_FREE_CAPTURE_BASE, DAMA_RULES_VERSIONS } from '../games/dama/domain/dama.types';
 import { KARTA_V1 } from '../games/karta/karta.types';
 import { LUDO_RULES_VERSIONS } from '../games/ludo/domain/ludo.rules';
 
@@ -44,6 +44,12 @@ export const ALL_STAKE_RULES: readonly string[] = Object.values(STAKE_RULES).fla
 export function isStakeRules(gameCode: string, rulesVersion: string): boolean {
   return STAKE_RULES[gameCode]?.includes(rulesVersion) ?? false;
 }
+
+/**
+ * Rules players can pick without an admin stake of their own, and the rules
+ * whose stakes theirs are modelled on (Dama free capture: the same type).
+ */
+export const STAKE_RULES_BASE: Readonly<Record<string, string>> = DAMA_FREE_CAPTURE_BASE;
 
 /** Player counts of a stake the admin makes (bigger Ludo and Karta games are rooms). */
 export const STAKE_PLAYER_COUNTS: Record<string, readonly number[]> = {
