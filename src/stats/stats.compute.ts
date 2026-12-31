@@ -75,7 +75,7 @@ export function computePlayerMatchStats(input: {
 }
 
 /**
- * Dama: wins and captures from PIECE_MOVED events (`tokensLost` = pieces lost;
+ * Dama: wins and captures from PIECE_MOVED and PIECE_CLAIMED events (`tokensLost` = pieces lost;
  * rolls, sixes and tokensHome do not apply). A draw ranks both players 1st
  * without a win.
  */
@@ -102,9 +102,9 @@ export function computeDamaPlayerStats(input: {
     }),
   );
   for (const event of input.events) {
-    if (event.type !== 'PIECE_MOVED') continue;
+    if (event.type !== 'PIECE_MOVED' && event.type !== 'PIECE_CLAIMED') continue;
     const payload = (event.payload ?? {}) as { playerId?: string; move?: { captured?: number[] } };
-    const taken = payload.move?.captured?.length ?? 0;
+    const taken = event.type === 'PIECE_CLAIMED' ? 1 : (payload.move?.captured?.length ?? 0);
     const actor = payload.playerId ? rows.get(payload.playerId) : undefined;
     if (!actor || taken === 0) continue;
     actor.captures += taken;

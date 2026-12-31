@@ -27,6 +27,8 @@ export function simulateDamaMatch(input: {
   maxPlies?: number;
   /** Default ታንከኛ (DAMA_ET_V1). */
   rulesVersion?: DamaRulesVersion;
+  /** Claim rules: the square the player to move claims before moving, if any. */
+  claim?: (state: DamaMatchRuntimeState) => number | null;
 }): DamaSimulationResult {
   const maxPlies = input.maxPlies ?? 2000;
   let state = createDamaMatch(
@@ -43,6 +45,17 @@ export function simulateDamaMatch(input: {
   while (state.game.phase === DamaPhase.PLAYING) {
     if (state.game.plyCount >= maxPlies) throw new Error('DAMA_SIMULATION_PLY_LIMIT');
     const playerId = state.game.currentPlayerId!;
+    const claimed = state.game.claimOpen ? input.claim?.(state) : null;
+    if (claimed !== null && claimed !== undefined) {
+      state = executeDamaCommand(state, {
+        type: 'CLAIM',
+        commandId: `${input.matchId}:${state.game.version}`,
+        playerId,
+        expectedVersion: state.game.version,
+        square: claimed,
+      }).state;
+      continue;
+    }
     const move = bots[playerId].choose(
       state.game,
       colorOfPlayer(state.game, playerId),

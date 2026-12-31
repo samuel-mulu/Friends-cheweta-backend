@@ -4,6 +4,7 @@ import {
   DamaMatchRuntimeState,
   DamaRuntimeCommand,
   DamaRuntimeEvent,
+  carefulMoves,
   colorOfPlayer,
   createDamaMatch,
   currentLegalMoves,
@@ -45,11 +46,14 @@ export const DAMA_GAME: TurnGameDefinition<
     path: new MinimaxDamaBot(1, state.game.version + 1).choose(
       state.game,
       colorOfPlayer(state.game, playerId),
-      currentLegalMoves(state),
+      carefulMoves(state.game.rulesVersion, currentLegalMoves(state)),
     ).path,
   }),
+  // A move opens the claim for the next player, so closed on one's own turn
+  // means the claim was just used.
+  keepsClock: (state) => state.game.claimOpen === false,
   resignCommand: () => ({ type: 'RESIGN' }),
-  publicState: (state) => state,
+  publicState: (state) => ({ game: state.game }),
   playerInfo: (state, userId) => ({
     color: state.game.players.find((p) => p.userId === userId)?.color ?? null,
   }),

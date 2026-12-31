@@ -1,7 +1,12 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { DamaMove, DamaPhase } from '../games/dama/domain';
-import { DamaMatchRuntimeState, colorOfPlayer, currentLegalMoves } from '../games/dama/runtime';
-import { damaBotFor } from '../games/dama/simulation';
+import { DamaMove, DamaPhase, missedCaptureIsClaimable } from '../games/dama/domain';
+import {
+  DamaMatchRuntimeState,
+  carefulMoves,
+  colorOfPlayer,
+  currentLegalMoves,
+} from '../games/dama/runtime';
+import { damaBotFor, seededRandom } from '../games/dama/simulation';
 import { PrismaService } from '../prisma/prisma.service';
 import { DamaRuntimeService } from '../realtime/dama/dama-runtime.service';
 import { DamaTurnTimerService } from '../realtime/dama/dama-turn-timer.service';
@@ -21,10 +26,36 @@ export function decideDamaBotMove(
   const moves = currentLegalMoves(state);
   if (moves.length === 0) return null;
   const bot = damaBotFor(level, game.version + 1);
+  // Claim rules: EASY plays anything, NORMAL sometimes misses a capture, HARD never.
+  const careful =
+    level === 'HARD' || (level === 'NORMAL' && seededRandom(game.version + 7)() >= 0.15);
   return {
     playerId: game.currentPlayerId,
-    move: bot.choose(game, colorOfPlayer(game, game.currentPlayerId), moves),
+    move: bot.choose(
+      game,
+      colorOfPlayer(game, game.currentPlayerId),
+      careful ? carefulMoves(game.rulesVersion, moves) : moves,
+    ),
   };
+}
+
+/** How often a bot notices a missed capture (claim rules). */
+const NOTICES: Record<PracticeLevel, number> = { EASY: 0.3, NORMAL: 0.65, HARD: 1 };
+
+/**
+ * Pure: the missed piece the bot claims before its move, else null. It only
+ * claims when it is right; how often it notices is its level.
+ */
+export function decideDamaBotClaim(
+  state: DamaMatchRuntimeState,
+  botLevels: ReadonlyMap<string, PracticeLevel>,
+): { playerId: string; square: number } | null {
+  const { game, secret } = state;
+  if (game.phase !== DamaPhase.PLAYING || !game.currentPlayerId || !game.claimOpen) return null;
+  if (!missedCaptureIsClaimable(game.rulesVersion) || !secret?.missed.length) return null;
+  const level = botLevels.get(game.currentPlayerId);
+  if (!level || seededRandom(game.version + 13)() >= NOTICES[level]) return null;
+  return { playerId: game.currentPlayerId, square: secret.missed[0] };
 }
 
 /**
@@ -77,21 +108,25 @@ export class DamaBotDriverService implements OnModuleInit, OnModuleDestroy {
     try {
       const state = await this.runtime.getStoredSnapshot(matchId);
       if (!state) return;
-      const decision = decideDamaBotMove(
-        state,
-        await this.bots.levels(state.game.players.map((player) => player.userId)),
-      );
-      if (!decision) return;
-      const result = await this.runtime.execute({
+      const levels = await this.bots.levels(state.game.players.map((player) => player.userId));
+      // A claim first; its result brings the bot back here for the move.
+      const claim = decideDamaBotClaim(state, levels);
+      const decision = claim ? null : decideDamaBotMove(state, levels);
+      const playerId = claim?.playerId ?? decision?.playerId;
+      if (!playerId) return;
+      const envelope = {
         matchId,
-        type: 'MOVE',
-        playerId: decision.playerId,
+        playerId,
         commandId: `bot:${matchId}:${state.game.version}`,
         expectedVersion: state.game.version,
-        path: decision.move.path,
-      });
+      };
+      const result = await this.runtime.execute(
+        claim
+          ? { ...envelope, type: 'CLAIM', square: claim.square }
+          : { ...envelope, type: 'MOVE', path: decision!.move.path },
+      );
       this.publisher.publishTurnGame(result, this.runtime.definition);
-      await this.timer.afterCommand(result.state, decision.playerId);
+      await this.timer.afterCommand(result.state, playerId);
     } catch (error) {
       // Usually a race with the player's resign or a timeout; the next command brings the bot back.
       this.logger.warn(`dama_bot_failed match=${matchId} reason=${(error as Error).message}`);

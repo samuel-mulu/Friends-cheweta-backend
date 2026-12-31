@@ -8,15 +8,19 @@ import {
   DamaPhase,
   DamaRulesVersion,
   assertValidDamaState,
+  EMPTY,
   captureIsFree,
+  colorOf,
   countPieces,
   damaDrawLimit,
   initialBoard,
   isKing,
+  missedCaptureIsClaimable,
   opponentOf,
 } from '../domain';
 import { applyMove, legalMoves, sameMove } from '../engine';
 import {
+  DamaClaimCommand,
   DamaMatchRuntimeState,
   DamaMoveCommand,
   DamaResignCommand,
@@ -52,6 +56,7 @@ export function createDamaMatch(
     pliesSinceProgress: 0,
     drawLimit: damaDrawLimit(board),
     lastMove: null,
+    ...(missedCaptureIsClaimable(rulesVersion) ? { claimOpen: false } : {}),
     winnerOrder: [],
     result: null,
     finishReason: null,
@@ -74,6 +79,33 @@ export function currentLegalMoves(state: DamaMatchRuntimeState): DamaMove[] {
 }
 
 /**
+ * [moves] a careful player chooses from: under claim rules only the captures
+ * that take the most (nothing to claim), else all of them. Used by whatever
+ * moves for someone (timeouts), so the server never makes a player lose a piece.
+ */
+export function carefulMoves(rules: DamaRulesVersion, moves: DamaMove[]): DamaMove[] {
+  if (!missedCaptureIsClaimable(rules)) return moves;
+  const most = mostCaptured(moves);
+  return moves.filter((candidate) => candidate.captured.length === most);
+}
+
+function mostCaptured(moves: DamaMove[]): number {
+  return moves.reduce((most, candidate) => Math.max(most, candidate.captured.length), 0);
+}
+
+/**
+ * After [chosen]: where the pieces now stand that could have taken more. Empty
+ * when it took the most there was.
+ */
+function missedBy(chosen: DamaMove, moves: DamaMove[]): number[] {
+  const most = mostCaptured(moves);
+  if (chosen.captured.length === most) return [];
+  const from = moves.filter((move) => move.captured.length === most).map((move) => move.path[0]);
+  const landed = chosen.path[chosen.path.length - 1];
+  return [...new Set(from)].map((square) => (square === chosen.path[0] ? landed : square));
+}
+
+/**
  * Pure and deterministic: validates `command` against `state` and returns the
  * next state plus the events to publish. Never mutates its input.
  */
@@ -90,6 +122,8 @@ export function executeDamaCommand(
   switch (command.type) {
     case 'MOVE':
       return move(state, command);
+    case 'CLAIM':
+      return claim(state, command);
     case 'RESIGN':
       return resign(state, command);
     default: {
@@ -103,9 +137,8 @@ function move(state: DamaMatchRuntimeState, command: DamaMoveCommand): DamaRunti
   const { game } = state;
   if (game.currentPlayerId !== command.playerId) throw new Error('NOT_PLAYER_TURN');
   const color = colorOfPlayer(game, command.playerId);
-  const chosen = legalMoves(game.board, color, game.rulesVersion).find((candidate) =>
-    sameMove(candidate, command),
-  );
+  const moves = legalMoves(game.board, color, game.rulesVersion);
+  const chosen = moves.find((candidate) => sameMove(candidate, command));
   if (!chosen) throw new Error('ILLEGAL_DAMA_MOVE');
 
   const movedMan = !isKing(game.board[chosen.path[0]]);
@@ -122,6 +155,7 @@ function move(state: DamaMatchRuntimeState, command: DamaMoveCommand): DamaRunti
     pliesSinceProgress: progress ? 0 : game.pliesSinceProgress + 1,
     ...(game.drawLimit === undefined ? {} : { drawLimit: damaDrawLimit(board) }),
     lastMove: chosen,
+    ...(missedCaptureIsClaimable(game.rulesVersion) ? { claimOpen: true } : {}),
     currentPlayerId: opponent.userId,
   };
   const events: DamaRuntimeEvent[] = [
@@ -155,7 +189,86 @@ function move(state: DamaMatchRuntimeState, command: DamaMoveCommand): DamaRunti
   if (next.phase === DamaPhase.FINISHED) events.push(finishedEvent(next));
 
   assertValidDamaState(next);
-  return { commandId: command.commandId, state: { game: next }, events };
+  const after: DamaMatchRuntimeState = missedCaptureIsClaimable(game.rulesVersion)
+    ? { game: next, secret: { missed: missedBy(chosen, moves) } }
+    : { game: next };
+  return { commandId: command.commandId, state: after, events };
+}
+
+/**
+ * "That piece missed a capture": the player to move says it about one enemy
+ * piece, once, before their own move. Right: the piece comes off and they still
+ * move. Wrong: nothing happens, and there is no second try this turn. The turn
+ * clock keeps running either way (`keepsClock`).
+ */
+function claim(state: DamaMatchRuntimeState, command: DamaClaimCommand): DamaRuntimeResult {
+  const { game } = state;
+  if (game.currentPlayerId !== command.playerId) throw new Error('NOT_PLAYER_TURN');
+  if (!game.claimOpen) throw new Error('DAMA_CLAIM_CLOSED');
+  const color = colorOfPlayer(game, command.playerId);
+  const opponent = game.players.find((player) => player.color === opponentOf(color))!;
+  if (colorOf(game.board[command.square] ?? EMPTY) !== opponent.color)
+    throw new Error('DAMA_CLAIM_NOT_A_PIECE');
+
+  const version = game.version + 1;
+  const about = {
+    matchId: game.matchId,
+    version,
+    playerId: command.playerId,
+    square: command.square,
+  };
+  const closed: DamaMatchRuntimeState['secret'] = { missed: [] };
+  if (!state.secret?.missed.includes(command.square)) {
+    const next: DamaGameState = { ...game, version, claimOpen: false };
+    assertValidDamaState(next);
+    return {
+      commandId: command.commandId,
+      state: { game: next, secret: closed },
+      events: [{ type: DamaRuntimeEventType.CLAIM_FAILED, ...about }],
+    };
+  }
+
+  const board = game.board.slice(0, command.square) + EMPTY + game.board.slice(command.square + 1);
+  const mine = legalMoves(board, color, game.rulesVersion);
+  let next: DamaGameState = {
+    ...game,
+    version,
+    board,
+    claimOpen: false,
+    pliesSinceProgress: 0,
+    ...(game.drawLimit === undefined ? {} : { drawLimit: damaDrawLimit(board) }),
+  };
+  const events: DamaRuntimeEvent[] = [
+    {
+      type: DamaRuntimeEventType.PIECE_CLAIMED,
+      ...about,
+      legalMoves: mine,
+      ...(next.drawLimit === undefined ? {} : { drawLimit: next.drawLimit }),
+    },
+  ];
+  if (countPieces(board, opponent.color) === 0) {
+    next = finish(next, command.playerId, 'NO_PIECES');
+  } else if (isDrawn(next, mine)) {
+    next = finish(next, null, 'DRAW_RULE');
+  } else if (mine.length === 0) {
+    // Their only move was to take that very piece: the claim was their move.
+    next = { ...next, currentPlayerId: opponent.userId };
+    const replies = legalMoves(board, opponent.color, game.rulesVersion);
+    if (replies.length === 0) {
+      next = finish(next, command.playerId, 'NO_MOVES');
+    } else {
+      events.push({
+        type: DamaRuntimeEventType.TURN_STARTED,
+        matchId: game.matchId,
+        version,
+        playerId: opponent.userId,
+        legalMoves: replies,
+      });
+    }
+  }
+  if (next.phase === DamaPhase.FINISHED) events.push(finishedEvent(next));
+  assertValidDamaState(next);
+  return { commandId: command.commandId, state: { game: next, secret: closed }, events };
 }
 
 function resign(state: DamaMatchRuntimeState, command: DamaResignCommand): DamaRuntimeResult {

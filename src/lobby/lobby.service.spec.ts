@@ -155,6 +155,20 @@ describe('LobbyService: paid games need an app that shows the current rules (rea
     }
   });
 
+  it('Dama with claims needs an app that has the claim button', async () => {
+    const h = await createHarness('DAMA', {}, 'DAMA_ET_FORWARD_CLAIM_V1');
+    try {
+      await h.service.recordClient('A', ['dama-draws', 'dama-free-capture']);
+      await expect(h.service.assertCanPlay(['A'], MODE)).rejects.toMatchObject({
+        response: { code: 'APP_UPDATE_REQUIRED' },
+      });
+      await h.service.recordClient('A', ['dama-draws', 'dama-claim']);
+      await expect(h.service.assertCanPlay(['A'], MODE)).resolves.toBeDefined();
+    } finally {
+      await h.cleanup();
+    }
+  });
+
   it('games without a rule change never block older apps', async () => {
     const h = await createHarness('KARTA', {});
     try {

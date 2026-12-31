@@ -17,7 +17,7 @@ import { RealtimePublisherService } from '../realtime-publisher.service';
 import { AuthenticatedSocket } from '../realtime.types';
 import { TurnGameGateway } from '../turn-game/turn-game-gateway';
 import { WsAckExceptionFilter } from '../ws-ack-exception.filter';
-import { DamaCommandDto, DamaMoveDto } from './dama-command.dto';
+import { DamaClaimDto, DamaCommandDto, DamaMoveDto } from './dama-command.dto';
 import { DamaRuntimeService } from './dama-runtime.service';
 import { DamaTurnTimerService } from './dama-turn-timer.service';
 
@@ -57,6 +57,11 @@ export class DamaGateway extends TurnGameGateway<
   @SubscribeMessage('dama:move')
   move(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: DamaMoveDto) {
     return this.command(socket, dto, { type: 'MOVE', path: dto.path });
+  }
+
+  @SubscribeMessage('dama:claim')
+  claim(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: DamaClaimDto) {
+    return this.command(socket, dto, { type: 'CLAIM', square: dto.square });
   }
 
   @SubscribeMessage('dama:resign')

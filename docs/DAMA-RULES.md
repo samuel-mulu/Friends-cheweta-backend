@@ -33,8 +33,8 @@ the same. Under እግረኛ a man with only a backward jump available has no ca
 so it moves normally. Custom lobby stakes are per type (`DAMA_CUSTOM_<amt>`
 for ታንከኛ, `DAMA_CUSTOM_<amt>_FWD` for እግረኛ); practice takes the type too.
 
-"Huffing" (blowing away a piece that failed to capture) does not apply online:
-illegal moves are impossible and the app highlights pieces that must capture.
+"Huffing" (blowing away a piece that failed to capture) exists only as its own
+capture choice (below). Under compulsory capture illegal moves are impossible and the app highlights pieces that must capture.
 
 ### Free capture (መብላት በምርጫ)
 
@@ -58,6 +58,29 @@ everything above) or free capture. They only meet players who chose the same.
   are modelled on a catalog stake of the same type. Admin stakes work too.
 - Money games need an app with the `dama-free-capture` feature
   (`PAID_RULES_FEATURES`); the lobby snapshot says `freeCapture: true`.
+
+### Forgot to capture (የረሳ ይበላል)
+
+The third capture choice: free capture, where the opponent may punish a miss
+("huffing"). Versions `DAMA_ET_CLAIM_V1` (ታንከኛ) and `DAMA_ET_FORWARD_CLAIM_V1`
+(እግረኛ). Everything of free capture applies, and:
+
+- A move that takes fewer pieces than the most possible is a miss. The missed
+  pieces are those that could have taken the most (where they stand now).
+- Before their own next move the opponent may claim **one** piece, once
+  (`dama:claim { square }`). Right: it is taken off and the claimer still moves.
+  Wrong: nothing happens and there is no second try that turn. After their move
+  the miss is gone.
+- The clock keeps running, and a claim does not reset strikes.
+- A claim counts as a capture for the draw limit. If it leaves the claimer no
+  move at all, the turn passes to the other player.
+- A move that ends the game ends it: a miss in it can't be claimed.
+- A timeout plays a capture that takes the most, so it leaves nothing to claim.
+- Phones are never told that something was missed: the squares live in the
+  runtime state's `secret`, and `game.claimOpen` only says the try is unused.
+- Money games need an app with the `dama-claim` feature; the lobby snapshot
+  says `captureClaim: true`. No admin stake is needed (`..._CLAIM`,
+  `..._FWD_CLAIM`).
 
 ## Wire format
 

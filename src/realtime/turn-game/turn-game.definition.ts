@@ -83,6 +83,11 @@ export interface TurnGameDefinition<
   canResign?(state: S, userId: string): boolean;
   /** Game-specific turn phase for the timing payload (null when the game has none). */
   turnPhase?(state: S): string | null;
+  /**
+   * True when the player to move acted without moving (Dama's claim): their
+   * clock and strikes stay as they were.
+   */
+  keepsClock?(state: S): boolean;
   /** What clients may see (hide secrets such as the order of a card deck). */
   publicState(state: S): unknown;
   /** Extra per-player fields for the participant list (e.g. piece colour). */

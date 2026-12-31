@@ -27,6 +27,8 @@ export const LUDO_EVENT_NAMES: Record<string, string> = {
 export const DAMA_EVENT_NAMES: Record<string, string> = {
   PIECE_MOVED: 'dama:piece_moved',
   TURN_STARTED: 'dama:turn_started',
+  PIECE_CLAIMED: 'dama:piece_claimed',
+  CLAIM_FAILED: 'dama:claim_failed',
   PLAYER_RESIGNED: 'dama:player_resigned',
   MATCH_FINISHED: 'match:finished',
 };

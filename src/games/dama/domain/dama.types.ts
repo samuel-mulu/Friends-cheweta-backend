@@ -1,11 +1,14 @@
 /**
  * Ethiopian Dama (ዳማ). The rules version is chosen per game mode: two types,
- * each with compulsory or free capture.
+ * each with compulsory capture, free capture, or free capture with a claim.
  * - DAMA_ET_V1 (ታንከኛ): men capture forward and backward.
  * - DAMA_ET_FORWARD_V1 (እግረኛ): men capture forward only (every jump of a
  *   multi-capture too). Everything else, kings included, is the same.
  * - DAMA_ET_FREE_V1, DAMA_ET_FORWARD_FREE_V1 (መብላት በምርጫ): the same two types,
  *   but capturing is optional and a multi-capture may stop after any jump.
+ * - DAMA_ET_CLAIM_V1, DAMA_ET_FORWARD_CLAIM_V1 (የረሳ ይበላል): free capture, but a
+ *   player who takes less than the most may lose the piece that could have
+ *   taken it, when the opponent notices before their own move (`CLAIM`).
  *
  * Board: 8×8, play on the dark squares only. Squares are indexed 0..63 as
  * `row * 8 + col`; row 0 is Light's back rank, row 7 is Dark's. A square is
@@ -15,23 +18,31 @@ export const DAMA_ET_V1 = 'DAMA_ET_V1' as const;
 export const DAMA_ET_FORWARD_V1 = 'DAMA_ET_FORWARD_V1' as const;
 export const DAMA_ET_FREE_V1 = 'DAMA_ET_FREE_V1' as const;
 export const DAMA_ET_FORWARD_FREE_V1 = 'DAMA_ET_FORWARD_FREE_V1' as const;
+export const DAMA_ET_CLAIM_V1 = 'DAMA_ET_CLAIM_V1' as const;
+export const DAMA_ET_FORWARD_CLAIM_V1 = 'DAMA_ET_FORWARD_CLAIM_V1' as const;
 export type DamaRulesVersion =
   | typeof DAMA_ET_V1
   | typeof DAMA_ET_FORWARD_V1
   | typeof DAMA_ET_FREE_V1
-  | typeof DAMA_ET_FORWARD_FREE_V1;
+  | typeof DAMA_ET_FORWARD_FREE_V1
+  | typeof DAMA_ET_CLAIM_V1
+  | typeof DAMA_ET_FORWARD_CLAIM_V1;
 
 export const DAMA_RULES_VERSIONS: readonly DamaRulesVersion[] = [
   DAMA_ET_V1,
   DAMA_ET_FORWARD_V1,
   DAMA_ET_FREE_V1,
   DAMA_ET_FORWARD_FREE_V1,
+  DAMA_ET_CLAIM_V1,
+  DAMA_ET_FORWARD_CLAIM_V1,
 ];
 
-/** Each free-capture version and the compulsory one of the same type. */
+/** Each free-capture version (with or without the claim) and the compulsory one of the same type. */
 export const DAMA_FREE_CAPTURE_BASE: Readonly<Record<string, DamaRulesVersion>> = {
   [DAMA_ET_FREE_V1]: DAMA_ET_V1,
   [DAMA_ET_FORWARD_FREE_V1]: DAMA_ET_FORWARD_V1,
+  [DAMA_ET_CLAIM_V1]: DAMA_ET_V1,
+  [DAMA_ET_FORWARD_CLAIM_V1]: DAMA_ET_FORWARD_V1,
 };
 
 export function isDamaRulesVersion(value: string): value is DamaRulesVersion {
@@ -40,12 +51,17 @@ export function isDamaRulesVersion(value: string): value is DamaRulesVersion {
 
 /** Whether men may capture backwards under these rules (kings always may). */
 export function menCaptureBackward(rules: DamaRulesVersion): boolean {
-  return rules !== DAMA_ET_FORWARD_V1 && rules !== DAMA_ET_FORWARD_FREE_V1;
+  return (DAMA_FREE_CAPTURE_BASE[rules] ?? rules) !== DAMA_ET_FORWARD_V1;
 }
 
 /** Whether capturing is optional (and may stop after any jump) under these rules. */
 export function captureIsFree(rules: DamaRulesVersion): boolean {
   return rules in DAMA_FREE_CAPTURE_BASE;
+}
+
+/** Whether a missed capture can be claimed by the opponent under these rules. */
+export function missedCaptureIsClaimable(rules: DamaRulesVersion): boolean {
+  return rules === DAMA_ET_CLAIM_V1 || rules === DAMA_ET_FORWARD_CLAIM_V1;
 }
 
 export enum DamaColor {
@@ -103,6 +119,11 @@ export type DamaGameState = {
    */
   drawLimit?: number;
   lastMove: DamaMove | null;
+  /**
+   * Claim rules only: the player to move may still claim a missed capture (one
+   * try, before their move). It says nothing about whether one was missed.
+   */
+  claimOpen?: boolean;
   /** Winner first; empty for a draw. */
   winnerOrder: string[];
   result: DamaResult | null;

@@ -66,6 +66,8 @@ export const PAID_GAME_FEATURES: Readonly<Record<string, string>> = {
 export const PAID_RULES_FEATURES: Readonly<Record<string, string>> = {
   DAMA_ET_FREE_V1: 'dama-free-capture',
   DAMA_ET_FORWARD_FREE_V1: 'dama-free-capture',
+  DAMA_ET_CLAIM_V1: 'dama-claim',
+  DAMA_ET_FORWARD_CLAIM_V1: 'dama-claim',
 };
 const KNOWN_FEATURES = [
   ...new Set([...Object.values(PAID_GAME_FEATURES), ...Object.values(PAID_RULES_FEATURES)]),
@@ -238,8 +240,9 @@ export class LobbyService {
       // For apps from December 2026 and earlier, which read the yard rule
       // from here (absent = "three tries"). Always one roll now.
       ...(game.code === 'LUDO' ? { ludoYardTries: 1 } : {}),
-      // This server plays Dama with free capture: apps offer it only then.
-      ...(game.code === 'DAMA' ? { freeCapture: true } : {}),
+      // This server plays Dama with free capture, and with claims for a
+      // missed one: apps offer each only then.
+      ...(game.code === 'DAMA' ? { freeCapture: true, captureClaim: true } : {}),
     };
   }
 

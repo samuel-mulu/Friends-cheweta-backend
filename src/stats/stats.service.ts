@@ -37,7 +37,11 @@ export class StatsService {
     const events = await this.prisma.matchEvent.findMany({
       where: {
         matchId,
-        type: { in: dama ? ['PIECE_MOVED'] : ['DICE_ROLLED', 'TOKEN_CAPTURED', 'TOKEN_FINISHED'] },
+        type: {
+          in: dama
+            ? ['PIECE_MOVED', 'PIECE_CLAIMED']
+            : ['DICE_ROLLED', 'TOKEN_CAPTURED', 'TOKEN_FINISHED'],
+        },
       },
       select: { type: true, payload: true },
       orderBy: { sequence: 'asc' },

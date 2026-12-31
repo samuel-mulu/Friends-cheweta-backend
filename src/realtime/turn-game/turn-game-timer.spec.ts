@@ -107,6 +107,23 @@ describe('TurnGameTimer (real Redis)', () => {
     expect(Date.parse(fresh.turnEndsAt!)).toBeGreaterThan(Date.parse(first.turnEndsAt!));
   });
 
+  it("a Dama claim keeps the claimer's own clock and strikes", async () => {
+    const state = await h.expireTurn();
+    await h.timer.processDue(); // one strike
+    const absent = state.game.currentPlayerId!;
+    const now = (await h.runtime.getStoredSnapshot(MATCH))!;
+    const claimed = { game: { ...now.game, currentPlayerId: absent, claimOpen: false } };
+    const before = await h.timer.afterCommand(
+      { game: { ...claimed.game, claimOpen: true } },
+      now.game.currentPlayerId!,
+    );
+    const bumped = { game: { ...claimed.game, version: now.game.version + 1 } };
+    const kept = await h.timer.afterCommand(bumped, absent);
+    expect(kept.turnEndsAt).toBe(before.turnEndsAt);
+    expect(kept.version).toBe(bumped.game.version);
+    expect(kept.strikes[absent]).toBe(1);
+  });
+
   it('plays for the absent player and counts a strike when the clock runs out', async () => {
     const state = await h.expireTurn();
     await h.timer.processDue();

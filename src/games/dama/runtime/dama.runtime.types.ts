@@ -3,13 +3,22 @@ import { DamaFinishReason, DamaGameState, DamaMove, DamaResult } from '../domain
 export enum DamaRuntimeEventType {
   PIECE_MOVED = 'PIECE_MOVED',
   TURN_STARTED = 'TURN_STARTED',
+  /** Claim rules: the piece that missed its capture is taken off. */
+  PIECE_CLAIMED = 'PIECE_CLAIMED',
+  /** Claim rules: that piece had missed nothing. */
+  CLAIM_FAILED = 'CLAIM_FAILED',
   PLAYER_RESIGNED = 'PLAYER_RESIGNED',
   MATCH_FINISHED = 'MATCH_FINISHED',
 }
 
-/** Wrapper kept for symmetry with Ludo (`state.game` is what stores and timers read). */
+/** `state.game` is what stores, timers and players read. */
 export type DamaMatchRuntimeState = {
   game: DamaGameState;
+  /** Never sent to players (`publicState` and match history leave it out). */
+  secret?: {
+    /** Claim rules: where the pieces stand that missed the last move's best capture. */
+    missed: number[];
+  };
 };
 
 export type DamaRuntimeEvent = {
@@ -20,9 +29,11 @@ export type DamaRuntimeEvent = {
   /** PIECE_MOVED */
   move?: DamaMove;
   promoted?: boolean;
-  /** PIECE_MOVED (new matches): the draw limit after this move (see `damaDrawLimit`). */
+  /** PIECE_CLAIMED, CLAIM_FAILED */
+  square?: number;
+  /** PIECE_MOVED, PIECE_CLAIMED (new matches): the draw limit after this move (see `damaDrawLimit`). */
   drawLimit?: number;
-  /** TURN_STARTED: what the player to move may play. */
+  /** TURN_STARTED, PIECE_CLAIMED: what the player to move may play. */
   legalMoves?: DamaMove[];
   /** MATCH_FINISHED */
   winnerOrder?: string[];
@@ -46,7 +57,13 @@ export type DamaResignCommand = CommandBase & {
   type: 'RESIGN';
 };
 
-export type DamaRuntimeCommand = DamaMoveCommand | DamaResignCommand;
+/** Claim rules: "this piece missed a capture", before the player's own move. */
+export type DamaClaimCommand = CommandBase & {
+  type: 'CLAIM';
+  square: number;
+};
+
+export type DamaRuntimeCommand = DamaMoveCommand | DamaClaimCommand | DamaResignCommand;
 
 export type DamaRuntimeResult = {
   commandId: string;

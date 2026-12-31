@@ -99,6 +99,15 @@ export class TurnGameTimer<
   /** After a player's own command: their strikes reset, the next clock starts. */
   async afterCommand(state: S, playerId: string): Promise<TurnTiming> {
     const previous = await this.redis.getJson<TurnTiming>(this.timingKey(state.game.matchId));
+    if (
+      previous?.turnEndsAt &&
+      state.game.currentPlayerId === playerId &&
+      previous.playerId === playerId &&
+      !this.runtime.definition.isFinished(state) &&
+      this.runtime.definition.keepsClock?.(state)
+    ) {
+      return this.save({ ...this.base(state, previous.strikes), turnEndsAt: previous.turnEndsAt });
+    }
     if ((previous?.strikes[playerId] ?? 0) > 0) {
       this.publisher.publishRoom(
         this.publisher.matchRoom(state.game.matchId),
