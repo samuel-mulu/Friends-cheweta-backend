@@ -11,6 +11,7 @@ import {
   sitOut,
   nextRoundSeats,
   upcomingPair,
+  withRoundResult,
   withoutPlayer,
   type KartaTable,
 } from './karta-table.rules';
@@ -121,6 +122,27 @@ describe('Karta table seating rules', () => {
     const between = afterRound(baseTable(), 'B', 'A', '9500', 0, 3000);
     expect(withoutPlayer(between, 'B')).toMatchObject({ starterId: 'C', queue: ['D', 'A'] });
     expect(withoutPlayer(between, 'D').queue).toEqual(['C', 'A']);
+  });
+});
+
+describe('Karta room results', () => {
+  it('add up what each wallet gained or paid: 500 a round, 5% fee', () => {
+    const play = (table: KartaTable, winnerId: string, loserId: string, side = {}) =>
+      withRoundResult(
+        afterRound(table, winnerId, loserId, '95000', 0, 0),
+        { winnerId, loserId, payoutMinor: 95_000n },
+        side,
+      );
+    let table = play(baseTable({ stakeMinor: '50000' }), 'A', 'B');
+    expect(table.last).toMatchObject({ payoutMinor: '95000', wonMinor: '45000' });
+    table = play(table, 'A', 'C');
+    table = play(table, 'B', 'A', { C: 9_000n, D: -10_000n });
+    expect(table.results).toEqual({
+      A: { netMinor: '40000', sideMinor: '0', won: 2, lost: 1 },
+      B: { netMinor: '-5000', sideMinor: '0', won: 1, lost: 1 },
+      C: { netMinor: '-41000', sideMinor: '9000', won: 0, lost: 1 },
+      D: { netMinor: '-10000', sideMinor: '-10000', won: 0, lost: 0 },
+    });
   });
 });
 
@@ -306,6 +328,7 @@ async function harness() {
     forRound: jest.fn(async () => []),
     bindRound: jest.fn(async () => undefined),
     settleMatch: jest.fn(async () => []),
+    resultsOf: jest.fn(async (): Promise<Record<string, bigint>> => ({})),
     returnMatch: jest.fn(async () => undefined),
     returnTable: jest.fn(async () => undefined),
     sweep: jest.fn(async () => undefined),
@@ -604,6 +627,30 @@ describe('KartaTableService (real Redis)', () => {
       h.online.delete('B');
       expect(await h.service.liveRooms('karta')).toEqual([]);
     });
+  });
+
+  it('room results: everyone seated sees them, the lobby does not; a new seat starts at zero', async () => {
+    const table = await h.open();
+    await h.service.join('C', table.id);
+    h.sideStakes.resultsOf.mockResolvedValueOnce({ C: -1000n });
+    await h.roundEnds('m1', ['A', 'B']);
+    await h.roundEnds('m1', ['A', 'B']); // a repeat counts once
+    const seen = await h.mine('B');
+    expect(seen!.last!.wonMinor).toBe('4500');
+    expect(seen!.results).toEqual({
+      A: { netMinor: '4500', sideMinor: '0', won: 1, lost: 0 },
+      B: { netMinor: '-5000', sideMinor: '0', won: 0, lost: 1 },
+      C: { netMinor: '-1000', sideMinor: '-1000', won: 0, lost: 0 },
+    });
+    const lobby = (h.publisher.publishLobbyGame.mock.calls.at(-1) as any[])[3].table;
+    expect(lobby.results).toBeUndefined();
+    expect((await h.service.liveRooms('karta'))[0].results).toBeUndefined();
+
+    await h.service.leave('C');
+    expect((await h.mine('A'))!.results).not.toHaveProperty('C');
+    const back = await h.service.join('C', table.id);
+    expect(back.results).not.toHaveProperty('C');
+    expect(back.results).toHaveProperty('A');
   });
 
   describe('between rounds: stop until agreement', () => {

@@ -45,6 +45,7 @@ import {
   sitIn,
   sitOut,
   waitIfShort,
+  withRoundResult,
   withoutPlayer,
 } from './karta-table.rules';
 
@@ -291,7 +292,10 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         throw new ConflictException({ code: 'TABLE_FULL', message: 'This table is full.' });
       await this.assertFree(userId, BigInt(table.stakeMinor));
 
-      let next: KartaTable = { ...table, queue: [...table.queue, userId] };
+      // A new seat starts at zero, also for someone coming back.
+      const { [userId]: _before, ...results } = table.results ?? {};
+      void _before;
+      let next: KartaTable = { ...table, queue: [...table.queue, userId], results };
       // A full room starts by itself.
       if (next.status === 'OPEN' && freeSeats(next) === 0 && next.queue.length > 0)
         next = this.opened(next);
@@ -522,11 +526,19 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         Date.now(),
         this.pauseOf(table),
       );
+      // Room results: what this round (and its side stakes) did to each wallet.
+      const counted = settled
+        ? withRoundResult(
+            rotated,
+            { winnerId, loserId, payoutMinor: settled.payoutAmountMinor },
+            await this.sideStakes.resultsOf(matchId),
+          )
+        : rotated;
       const now = Date.now();
       const call = rotated.call
         ? { ...rotated.call, endsAt: Math.max(rotated.call.endsAt, now + CALL_AFTER_ROUND_MS) }
         : null;
-      const next: KartaTable = { ...rotated, call, holdUntil: null, gapStartedAt: now };
+      const next: KartaTable = { ...counted, call, holdUntil: null, gapStartedAt: now };
       if (leaving.includes(loserId)) await this.redis.raw().del(this.userKey(loserId));
       await this.save(next);
       await this.redis.raw().zAdd(this.betweenKey(), [{ score: next.nextAt!, value: table.id }]);
@@ -931,7 +943,7 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
       let table = await this.get(id);
       if (table?.status === 'OPEN') table = await this.pruneOpenRoom(table);
       if (table && table.status !== 'CLOSED' && !table.practice && freeSeats(table) > 0)
-        views.push(await this.view(table));
+        views.push(this.forLobby(await this.view(table)));
       else await this.redis.raw().zRem(key, id);
     }
     return views;
@@ -987,7 +999,17 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
         fullName: users.find((user) => user.id === id)?.fullName ?? 'Player',
       })),
       freeSeats: freeSeats(table),
+      results: table.practice
+        ? undefined
+        : Object.fromEntries(
+            Object.entries(table.results ?? {}).filter(([userId]) => ids.includes(userId)),
+          ),
     };
+  }
+
+  /** The lobby lists rooms without how their players are doing. */
+  private forLobby(view: KartaTableView): KartaTableView {
+    return { ...view, results: undefined, last: null };
   }
 
   /** Every seated player gets the table; the lobby learns its free seats. */
@@ -996,7 +1018,9 @@ export class KartaTableService implements OnModuleInit, OnModuleDestroy {
     for (const userId of seatedIds(table))
       this.publisher.publishUser(userId, 'karta:table:state', view);
     if (table.practice) return;
-    this.publisher.publishLobbyGame(table.gameId, table.gameModeId, 'lobby:table', { table: view });
+    this.publisher.publishLobbyGame(table.gameId, table.gameModeId, 'lobby:table', {
+      table: this.forLobby(view),
+    });
   }
 
   /** Everyone seated gets the stakes of [round] (default: the next one). */

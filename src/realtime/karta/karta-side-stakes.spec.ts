@@ -130,7 +130,8 @@ function fakeDb() {
       return row[key] === value;
     });
   const kartaSideStake = {
-    findMany: async ({ where }: any) => rows.filter((r) => matchesWhere(r, where)).map((r) => ({ ...r })),
+    findMany: async ({ where }: any) =>
+      rows.filter((r) => matchesWhere(r, where)).map((r) => ({ ...r })),
     count: async ({ where }: any) => rows.filter((r) => matchesWhere(r, where)).length,
     findUnique: async ({ where }: any) => {
       const row = rows.find((r) => r.id === where.id);
@@ -192,10 +193,12 @@ function fakeWallet(start: Record<string, bigint>) {
     locked,
     keys,
     wallet: {
-      lockFundsInTransaction: async (_tx: unknown, i: any) => apply(i, -(i.amountMinor as bigint), i.amountMinor, 'a'),
+      lockFundsInTransaction: async (_tx: unknown, i: any) =>
+        apply(i, -(i.amountMinor as bigint), i.amountMinor, 'a'),
       releaseFundsInTransaction: async (_tx: unknown, i: any) =>
         apply(i, i.amountMinor, -(i.amountMinor as bigint), 'l'),
-      debitLockedInTransaction: async (_tx: unknown, i: any) => apply(i, 0n, -(i.amountMinor as bigint), 'l'),
+      debitLockedInTransaction: async (_tx: unknown, i: any) =>
+        apply(i, 0n, -(i.amountMinor as bigint), 'l'),
       creditAvailableInTransaction: async (_tx: unknown, i: any) => apply(i, i.amountMinor, 0n),
     },
   };
@@ -220,6 +223,7 @@ describe('KartaSideStakeService (money)', () => {
     await service.bindRound('t1', 2, 'm2', ['A', 'C']);
     expect(db.rows()[0]).toMatchObject({ status: 'MATCHED', matchId: 'm2', takerId: 'B' });
 
+    expect(await service.resultsOf('m2')).toEqual({}); // still open
     const settled = await service.settleMatch('m2', ['A', 'C'], 'C', 0);
     expect(settled).toHaveLength(1);
     expect(money.available.get('D')).toBe(13_000n); // 7000 + 6000
@@ -229,6 +233,11 @@ describe('KartaSideStakeService (money)', () => {
 
     // A retry or a second server changes nothing.
     expect(await service.settleMatch('m2', ['A', 'C'], 'C', 0)).toEqual([]);
+    // What the wallets really gained and lost, readable again after a retry.
+    const results = await service.resultsOf('m2');
+    expect(Object.keys(results)).toHaveLength(2);
+    for (const [id, net] of Object.entries(results))
+      expect(money.available.get(id)! - 10_000n).toBe(net);
     expect(money.available.get('D')).toBe(13_000n);
   });
 

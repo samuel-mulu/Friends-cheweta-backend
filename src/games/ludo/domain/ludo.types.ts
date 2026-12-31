@@ -74,6 +74,12 @@ export type LudoGameState = {
   /** @deprecated Drain only: rolls missed this turn under [yardTries]. */
   yardMisses?: number;
   /**
+   * "Forget to send back and you lose" only: bringing a token home (crowning
+   * it) instead of capturing is not a miss. Absent on matches created before
+   * 31 December 2026: there every other move than a capture loses.
+   */
+  crowningExcusesMiss?: true;
+  /**
    * More sixes (ludo.entry-odds.ts). Absent on matches created before it.
    */
   sixHelp?: LudoSixHelp;

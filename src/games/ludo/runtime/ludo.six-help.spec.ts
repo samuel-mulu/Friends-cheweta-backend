@@ -70,9 +70,9 @@ const act = (rt: LudoMatchRuntime, tokenId?: string) => {
 };
 
 describe('six help', () => {
-  it('publishes 1/6, 20, 25, 30, 35, then 40% before and 35% after the first token out', () => {
+  it('publishes 39% to 50% before and 1/6 to 35% after the first token out', () => {
     const percent = (row: readonly number[]) => row.map((t) => Math.round(t / 6));
-    expect(percent(SIX_TICKETS_BEFORE_ENTRY)).toEqual([17, 20, 25, 30, 35, 40]);
+    expect(percent(SIX_TICKETS_BEFORE_ENTRY)).toEqual([39, 41, 43, 45, 47, 50]);
     expect(percent(SIX_TICKETS_AFTER_ENTRY)).toEqual([17, 20, 25, 30, 35, 35]);
   });
 
@@ -84,27 +84,28 @@ describe('six help', () => {
     expect(setup([]).starting.asked).toEqual(['fair', 'fair']);
   });
 
-  it('rises per player with their own misses, capped at 40% with no token out', () => {
+  it('rises per player with their own misses, capped at 50% with no token out', () => {
     const { rt, dice } = setup(Array<number>(14).fill(2));
     for (let i = 0; i < 14; i += 1) act(rt);
-    expect(dice.asked).toEqual([100, 120, 150, 180, 210, 240, 240].flatMap((t) => [t, t]));
+    expect(dice.asked).toEqual([234, 246, 258, 270, 282, 300, 300].flatMap((t) => [t, t]));
   });
 
   it('keeps going after the first token is out, capped at 35%', () => {
     const { rt, dice } = setup(Array<number>(14).fill(1), (g) => {
       place(g, 'p1', 0, 1);
       place(g, 'p2', 0, 1);
+      g.sixHelp!.out = ['p1', 'p2'];
     });
-    // One token each: every move plays by itself. Out is known from the move.
+    // One token each: every move plays by itself.
     for (let i = 0; i < 14; i += 1) act(rt);
     expect(dice.asked).toEqual([100, 120, 150, 180, 210, 210, 210].flatMap((t) => [t, t]));
   });
 
-  it('a six starts again at 1/6; its bonus roll is fair and does not count', () => {
+  it('a six that gets a token out starts at 1/6; its bonus roll is fair and does not count', () => {
     const { rt, dice } = setup([2, 2, 6, 3, 2, 2], undefined);
     act(rt); // p1 misses
     act(rt); // p2 misses
-    act(rt); // p1: six at 20%
+    act(rt); // p1: six at 41%
     expect(game(rt).sixHelp!.misses.p1).toBe(0);
     act(rt, 'RED-1');
     expect(game(rt).sixHelp).toMatchObject({ out: ['p1'], bonus: true });
@@ -112,7 +113,7 @@ describe('six help', () => {
     expect(game(rt).sixHelp).toMatchObject({ misses: { p1: 0 }, bonus: false });
     act(rt); // p2
     act(rt); // p1 opens a turn again
-    expect(dice.asked).toEqual([100, 100, 120, 'fair', 120, 100]);
+    expect(dice.asked).toEqual([234, 234, 246, 'fair', 246, 100]);
   });
 
   it('the extra roll after a capture is fair too, and a miss there does not count', () => {

@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { ENTRY_TICKETS, entryFace } from '../domain/ludo.entry-odds';
+import { ENTRY_DRAWS, entryFace } from '../domain/ludo.entry-odds';
 import { DiceProvider } from './dice-provider';
 
 export class CryptoDiceProvider implements DiceProvider {
@@ -8,6 +8,6 @@ export class CryptoDiceProvider implements DiceProvider {
   }
 
   rollEntry(sixTickets: number): number {
-    return entryFace(randomInt(ENTRY_TICKETS), sixTickets);
+    return entryFace(randomInt(ENTRY_DRAWS), sixTickets);
   }
 }

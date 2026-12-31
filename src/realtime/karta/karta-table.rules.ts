@@ -39,6 +39,19 @@ export type KartaCallResult = {
   outIds: string[];
 };
 
+/**
+ * How a player has done since sitting down (minor units as text, fee already
+ * off): rounds and side stakes, exactly what their wallet got and paid here.
+ * Everyone in the room sees it; wallets stay private.
+ */
+export type KartaRoomResult = {
+  netMinor: string;
+  /** The part of [netMinor] from side stakes. */
+  sideMinor: string;
+  won: number;
+  lost: number;
+};
+
 export type KartaTable = {
   id: string;
   gameId: string;
@@ -83,7 +96,16 @@ export type KartaTable = {
   /** Practice: the bots at the table (always present, never pay). */
   botIds?: string[];
   /** The last round's result, shown to everyone between rounds. */
-  last: { round: number; winnerId: string; loserId: string; payoutMinor: string } | null;
+  last: {
+    round: number;
+    winnerId: string;
+    loserId: string;
+    payoutMinor: string;
+    /** What the winner gained: the payout less their own stake. */
+    wonMinor?: string;
+  } | null;
+  /** Room results by player; missing = nothing played yet. Starts again on a new seat. */
+  results?: Record<string, KartaRoomResult>;
   /** Players of the round in play who left the table (dropped when it ends). */
   leaving: string[];
   createdAt: string;
@@ -133,6 +155,36 @@ export function afterRound(
     nextAt: nowMs + pauseMs,
     leaving: [],
     last: { round: table.round, winnerId, loserId, payoutMinor },
+  };
+}
+
+const NO_RESULT: KartaRoomResult = { netMinor: '0', sideMinor: '0', won: 0, lost: 0 };
+
+/** Add a paid round, and what its side stakes gave or took ([side]), to the room results. */
+export function withRoundResult(
+  table: KartaTable,
+  round: { winnerId: string; loserId: string; payoutMinor: bigint },
+  side: Record<string, bigint>,
+): KartaTable {
+  const stake = BigInt(table.stakeMinor);
+  const gained = round.payoutMinor - stake;
+  const results = { ...table.results };
+  const add = (userId: string, main: bigint, sideMinor: bigint, won: number, lost: number) => {
+    const before = results[userId] ?? NO_RESULT;
+    results[userId] = {
+      netMinor: (BigInt(before.netMinor) + main + sideMinor).toString(),
+      sideMinor: (BigInt(before.sideMinor) + sideMinor).toString(),
+      won: before.won + won,
+      lost: before.lost + lost,
+    };
+  };
+  add(round.winnerId, gained, 0n, 1, 0);
+  add(round.loserId, -stake, 0n, 0, 1);
+  for (const [userId, amount] of Object.entries(side)) add(userId, 0n, amount, 0, 0);
+  return {
+    ...table,
+    results,
+    last: table.last && { ...table.last, wonMinor: gained.toString() },
   };
 }
 

@@ -274,10 +274,7 @@ export class LudoMatchRuntime {
     if (help) {
       if (value === 6) help.misses[command.playerId] = 0;
       else if (!help.bonus) {
-        help.misses[command.playerId] = Math.min(
-          help.misses[command.playerId] + 1,
-          SIX_MAX_MISSES,
-        );
+        help.misses[command.playerId] = Math.min(help.misses[command.playerId] + 1, SIX_MAX_MISSES);
       }
       help.bonus = false;
     }
@@ -403,10 +400,15 @@ export class LudoMatchRuntime {
 
     const diceValue = game.diceValue;
     // "Forget to send back and you lose": choosing another token while a
-    // capture was possible ends this player's game (the move is not played).
+    // capture was possible ends this player's game (the move is not played),
+    // unless it brings that token home.
     if (
       this.rules.missedCaptureLoses &&
-      skipsCapture(this.engine.getLegalMoves(game, command.playerId, diceValue), command.tokenId)
+      skipsCapture(
+        game,
+        this.engine.getLegalMoves(game, command.playerId, diceValue),
+        command.tokenId,
+      )
     ) {
       return this.forfeitForMissedCapture(command);
     }

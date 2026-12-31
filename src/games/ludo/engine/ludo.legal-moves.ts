@@ -170,14 +170,22 @@ export function getChoosableMoves(
 /** [getChoosableMoves] over moves already computed. */
 export function choosableAmong(state: LudoGameState, legal: LudoLegalMove[]): LudoLegalMove[] {
   if (!rulesFor(state.rulesVersion).missedCaptureLoses) return legal;
-  const captures = legal.filter((move) => move.capturedTokenIds.length > 0);
-  return captures.length > 0 ? captures : legal;
+  return legal.filter((move) => !skipsCapture(state, legal, move.tokenId));
 }
 
-/** Whether playing [tokenId] would skip a possible capture (only matters under missedCaptureLoses). */
-export function skipsCapture(legal: LudoLegalMove[], tokenId: string): boolean {
+/**
+ * Whether playing [tokenId] would skip a possible capture and so lose (only
+ * matters under missedCaptureLoses). Bringing a token home is a choice, not a
+ * miss ([LudoGameState.crowningExcusesMiss]).
+ */
+export function skipsCapture(
+  state: LudoGameState,
+  legal: LudoLegalMove[],
+  tokenId: string,
+): boolean {
   const chosen = legal.find((move) => move.tokenId === tokenId);
   if (!chosen || chosen.capturedTokenIds.length > 0) return false;
+  if (state.crowningExcusesMiss && chosen.toProgress === boardOf(state).finish) return false;
   return legal.some((move) => move.capturedTokenIds.length > 0);
 }
 

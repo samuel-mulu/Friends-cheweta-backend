@@ -1,6 +1,6 @@
 import { LUDO_BASE_PROGRESS } from './ludo.board';
 import { LUDO_COLORS, colorWishesFit, isLudoColor } from './ludo.colors';
-import { LUDO_CLASSIC_V3, LudoRulesVersion } from './ludo.rules';
+import { LUDO_CLASSIC_V3, LudoRulesVersion, rulesFor } from './ludo.rules';
 import {
   LudoColor,
   LudoGameState,
@@ -117,6 +117,7 @@ export function createInitialLudoState(
     legalTokenIds: [],
     winnerOrder: [],
     tokensToWin,
+    ...(rulesFor(rulesVersion).missedCaptureLoses ? { crowningExcusesMiss: true as const } : {}),
     sixHelp: {
       misses: Object.fromEntries(players.map((player) => [player.userId, 0])),
       out: [],

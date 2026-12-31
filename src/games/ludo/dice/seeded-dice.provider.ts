@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ENTRY_TICKETS, entryFace } from '../domain/ludo.entry-odds';
+import { ENTRY_DRAWS, entryFace } from '../domain/ludo.entry-odds';
 import { DiceProvider } from './dice-provider';
 
 const UINT32_SPACE = 0x1_0000_0000;
@@ -29,7 +29,7 @@ export class SeededDiceProvider implements DiceProvider {
   }
 
   rollEntry(sixTickets: number): number {
-    return entryFace(this.next(ENTRY_TICKETS), sixTickets);
+    return entryFace(this.next(ENTRY_DRAWS), sixTickets);
   }
 
   private next(range: number): number {

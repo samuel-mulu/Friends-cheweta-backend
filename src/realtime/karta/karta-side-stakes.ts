@@ -23,6 +23,8 @@ export type KartaSideStakeView = {
   amountMinor: string;
   status: KartaSideStakeStatus;
   winnerId: string | null;
+  /** Settled: what the winning side was paid. */
+  payoutMinor?: string | null;
 };
 
 /** Smallest side stake (5 ETB) and the cap relative to the table stake. */

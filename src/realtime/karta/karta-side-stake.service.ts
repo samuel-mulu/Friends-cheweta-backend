@@ -30,6 +30,7 @@ type StakeRow = {
   amountMinor: bigint;
   status: KartaSideStakeStatus;
   winnerId: string | null;
+  payoutMinor: bigint | null;
   createdAt: Date;
 };
 
@@ -247,11 +248,30 @@ export class KartaSideStakeService {
           ...toView(row),
           status: 'SETTLED',
           winnerId,
+          payoutMinor: outcome.payoutMinor.toString(),
         });
-        this.logger.log(`side_stake_settled stake=${row.id} match=${matchId} payee=${outcome.payeeId}`);
+        this.logger.log(
+          `side_stake_settled stake=${row.id} match=${matchId} payee=${outcome.payeeId}`,
+        );
       }
     }
     return settled;
+  }
+
+  /** What each player gained or lost on the settled side stakes of [matchId]. */
+  async resultsOf(matchId: string): Promise<Record<string, bigint>> {
+    const rows = await this.prisma.kartaSideStake.findMany({
+      where: { matchId, status: KartaSideStakeStatus.SETTLED },
+    });
+    const results: Record<string, bigint> = {};
+    for (const row of rows) {
+      if (!row.takerId || row.payoutMinor === null) continue;
+      const [payee, payer] =
+        row.winnerId === row.backedId ? [row.backerId, row.takerId] : [row.takerId, row.backerId];
+      results[payee] = (results[payee] ?? 0n) + row.payoutMinor - row.amountMinor;
+      results[payer] = (results[payer] ?? 0n) - row.amountMinor;
+    }
+    return results;
   }
 
   /** The round's match was cancelled (nobody played): its stakes go back. */
@@ -322,7 +342,10 @@ export class KartaSideStakeService {
         data: { status: KartaSideStakeStatus.RETURNED, closedAt: new Date() },
       });
       if (claimed.count !== 1) return;
-      const owners = [row.backerId, ...(expected === 'MATCHED' && row.takerId ? [row.takerId] : [])];
+      const owners = [
+        row.backerId,
+        ...(expected === 'MATCHED' && row.takerId ? [row.takerId] : []),
+      ];
       for (const userId of owners) {
         await this.wallet.releaseFundsInTransaction(tx, {
           userId,
@@ -350,6 +373,7 @@ function toView(row: StakeRow): KartaSideStakeView {
     amountMinor: row.amountMinor.toString(),
     status: row.status,
     winnerId: row.winnerId,
+    payoutMinor: row.payoutMinor?.toString() ?? null,
   };
 }
 

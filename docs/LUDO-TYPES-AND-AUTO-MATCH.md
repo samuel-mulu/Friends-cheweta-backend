@@ -9,12 +9,12 @@ listed is the classic V3 rules (board, dice, extra rolls, blockades, goal).
 |---|---|---|
 | መመለስ ያለበት (with sending back) | `LUDO_CLASSIC_V3` | It goes back to its yard (classic). |
 | መመለስ የሌለበት (no sending back) | `LUDO_NO_CAPTURE_V1` | Nothing: both tokens share the square. A blockade still may not form on top of an opponent. No capture extra roll (nothing is captured). |
-| መመለስ የረሳ ይሸነፋል (forget to send back and you lose) | `LUDO_MISSED_CAPTURE_V1` | Classic capture, and capturing is mandatory in a strict way: moving another token while a capture was possible **forfeits the match** (the move is not played; event `CAPTURE_MISSED` → `ludo:capture_missed`; state `missedCapturePlayerIds`). The app never hints captures in this type. |
+| መመለስ የረሳ ይሸነፋል (forget to send back and you lose) | `LUDO_MISSED_CAPTURE_V1` | Classic capture, and capturing is mandatory in a strict way: moving another token while a capture was possible **forfeits the match**, unless that move brings the token home (crowns it; `crowningExcusesMiss`, matches created from 31 December 2026) (the move is not played; event `CAPTURE_MISSED` → `ludo:capture_missed`; state `missedCapturePlayerIds`). The app never hints captures in this type. |
 
 - Rules live in `src/games/ludo/domain/ludo.rules.ts` (`captureEnabled`, `missedCaptureLoses`).
 - Moves played *for* someone (turn timeouts, practice bots, the simulator) use
-  `getChoosableMoves`, which always takes a capture when one exists, so the
-  server never makes a player forfeit.
+  `getChoosableMoves` (captures, or crowning), so the server never makes a
+  player forfeit. A timeout captures, unless crowning wins the game.
 - `npm run fuzz:ludo` covers every rules version.
 
 ## Ready terms and automatic matching

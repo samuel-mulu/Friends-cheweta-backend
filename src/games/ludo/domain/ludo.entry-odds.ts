@@ -1,13 +1,13 @@
 /**
  * More sixes (every Ludo match created since the six-help release; shown to
  * players in How to Play). The chance of a six on the roll that opens a
- * player's turn, by how many such rolls they have made since their last six:
- * 1/6, 20%, 25%, 30%, 35%, then 40% while they never had a token out and 35%
- * for good after that. Never certain. Any six (bonus rolls too) starts again
- * at 1/6. Starting rolls and bonus rolls are a fair die and never count.
+ * player's turn, by how many such rolls they have made since their last six.
+ * While they never had a token out: 39%, 41%, 43%, 45%, 47%, then 50%. For good
+ * after that: 1/6, 20%, 25%, 30%, then 35%. Never certain. Any six (bonus rolls
+ * too) starts the row again. Starting rolls and bonus rolls are a fair die and never count.
  * The same for every player and bot, whatever the stake.
  */
-export const SIX_TICKETS_BEFORE_ENTRY = [100, 120, 150, 180, 210, 240] as const;
+export const SIX_TICKETS_BEFORE_ENTRY = [234, 246, 258, 270, 282, 300] as const;
 export const SIX_TICKETS_AFTER_ENTRY = [100, 120, 150, 180, 210, 210] as const;
 export const SIX_MAX_MISSES = SIX_TICKETS_BEFORE_ENTRY.length - 1;
 
@@ -26,16 +26,22 @@ export function sixTicketsFor(misses: number, everOut: boolean): number {
  * for good; every other roll is a fair die (each face 1/6). The same for every
  * player and bot.
  *
- * An entry roll draws one of 600 equally likely tickets: what is left after
- * the sixes always divides by five, so 1 to 5 stay exactly equal.
+ * Odds are stored and recorded as six tickets of 600.
  */
 export const ENTRY_TICKETS = 600;
+
+/**
+ * A roll draws one of these equally likely numbers, five to a ticket: what is
+ * left after the sixes always divides by five, so 1 to 5 stay exactly equal.
+ */
+export const ENTRY_DRAWS = ENTRY_TICKETS * 5;
 
 /** Six tickets (of 600) after 0, 1, 2 ... 6 or more missed turns. */
 export const ENTRY_SIX_TICKETS = [100, 100, 120, 150, 180, 210, 240] as const;
 export const ENTRY_MAX_MISSES = ENTRY_SIX_TICKETS.length - 1;
 
-/** The face of [ticket] (0-599): the first [sixTickets] are a six, 1-5 share the rest equally. */
-export function entryFace(ticket: number, sixTickets: number): number {
-  return ticket < sixTickets ? 6 : 1 + ((ticket - sixTickets) % 5);
+/** The face of [draw] (0 to ENTRY_DRAWS - 1): the first [sixTickets] tickets are a six, 1-5 share the rest equally. */
+export function entryFace(draw: number, sixTickets: number): number {
+  const sixes = sixTickets * 5;
+  return draw < sixes ? 6 : 1 + ((draw - sixes) % 5);
 }

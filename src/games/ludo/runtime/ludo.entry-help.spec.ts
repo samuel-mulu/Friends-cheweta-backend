@@ -4,8 +4,10 @@ import { LUDO_GAME } from '../../../realtime/ludo/ludo.definition';
 import { chooseTimeoutMove } from '../../../realtime/timeout/timeout-move-chooser';
 import { CryptoDiceProvider, DiceProvider, FixedDiceProvider, SeededDiceProvider } from '../dice';
 import {
+  ENTRY_DRAWS,
   ENTRY_SIX_TICKETS,
   ENTRY_TICKETS,
+  SIX_TICKETS_BEFORE_ENTRY,
   LudoRulesVersion,
   LudoTokenState,
   assertValidLudoState,
@@ -122,27 +124,26 @@ describe('entry help: the published odds', () => {
     ]);
   });
 
-  it.each([...ENTRY_SIX_TICKETS])(
+  it.each([...new Set([...ENTRY_SIX_TICKETS, ...SIX_TICKETS_BEFORE_ENTRY])])(
     '%i of 600 tickets: exactly that many sixes, 1 to 5 equally often',
     (tickets) => {
       const faces = [0, 0, 0, 0, 0, 0, 0];
-      for (let ticket = 0; ticket < ENTRY_TICKETS; ticket += 1)
-        faces[entryFace(ticket, tickets)] += 1;
-      const other = (ENTRY_TICKETS - tickets) / 5;
-      expect(faces).toEqual([0, other, other, other, other, other, tickets]);
-      expect(entryFace(tickets - 1, tickets)).toBe(6);
-      expect(entryFace(tickets, tickets)).toBe(1);
+      for (let draw = 0; draw < ENTRY_DRAWS; draw += 1) faces[entryFace(draw, tickets)] += 1;
+      const other = ENTRY_TICKETS - tickets;
+      expect(faces).toEqual([0, other, other, other, other, other, tickets * 5]);
+      expect(entryFace(tickets * 5 - 1, tickets)).toBe(6);
+      expect(entryFace(tickets * 5, tickets)).toBe(1);
     },
   );
 
   it('the live die draws one secure ticket per entry roll; the fair die is untouched', () => {
     const randomInt = jest.spyOn(crypto, 'randomInt');
     try {
-      randomInt.mockImplementationOnce(() => 119);
-      randomInt.mockImplementationOnce(() => 120);
+      randomInt.mockImplementationOnce(() => 599);
+      randomInt.mockImplementationOnce(() => 600);
       const dice = new CryptoDiceProvider();
       expect([dice.rollEntry(120), dice.rollEntry(120)]).toEqual([6, 1]);
-      expect(randomInt.mock.calls).toEqual([[600], [600]]);
+      expect(randomInt.mock.calls).toEqual([[3000], [3000]]);
       dice.roll();
       expect(randomInt).toHaveBeenLastCalledWith(1, 7);
       expect(randomInt).toHaveBeenCalledTimes(3);

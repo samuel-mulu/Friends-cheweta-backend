@@ -1,4 +1,5 @@
 import { FixedDiceProvider } from '../dice';
+import { chooseTimeoutMove } from '../../../realtime/timeout/timeout-move-chooser';
 import {
   LudoMatchPhase,
   LudoRulesVersion,
@@ -169,6 +170,48 @@ describe('መመለስ የረሳ ይሸነፋል (forget to send back and you lo
     roll(r);
     expect(types(move(r, 'RED-2').events)).not.toContain(LudoRuntimeEventType.CAPTURE_MISSED);
     expect(r.getState().game.phase).toBe(LudoMatchPhase.PLAYING);
+  });
+
+  it('bringing a token home instead is a choice, not a miss, and earns its extra roll', () => {
+    const r = runtime('LUDO_MISSED_CAPTURE_V1', [10, 54, 20], [38], [2]);
+    roll(r);
+    const events = types(move(r, 'RED-2').events);
+    expect(events).not.toContain(LudoRuntimeEventType.CAPTURE_MISSED);
+    expect(events).toContain(LudoRuntimeEventType.EXTRA_ROLL_GRANTED);
+    const { game } = r.getState();
+    expect(game).toMatchObject({ phase: LudoMatchPhase.PLAYING, currentPlayerId: 'p1' });
+    expect(game.players[0].tokens[1].state).toBe(LudoTokenState.FINISHED);
+    expect(game.crowningExcusesMiss).toBe(true); // kept through the move
+  });
+
+  it('only the finish counts: a step along the home path still loses', () => {
+    const r = runtime('LUDO_MISSED_CAPTURE_V1', [10, 53], [38], [2]);
+    roll(r);
+    expect(types(move(r, 'RED-2').events)).toContain(LudoRuntimeEventType.CAPTURE_MISSED);
+  });
+
+  it('a match from before that keeps its rule: coming home loses too', () => {
+    const state = runtime('LUDO_MISSED_CAPTURE_V1', [10, 54], [38], [2]).getState();
+    delete state.game.crowningExcusesMiss;
+    const r = LudoMatchRuntime.restore(state, new FixedDiceProvider([2]));
+    roll(r);
+    expect(types(move(r, 'RED-2').events)).toContain(LudoRuntimeEventType.CAPTURE_MISSED);
+  });
+
+  it('a timeout captures, unless coming home wins the game', () => {
+    const timedOut = (red: number[]) => {
+      const game = position('LUDO_MISSED_CAPTURE_V1', red, [38]);
+      return chooseTimeoutMove(
+        { ...game, diceValue: 2, legalTokenIds: new LudoEngine().getLegalTokenIds(game, 'p1', 2) },
+        'p1',
+      );
+    };
+    expect(timedOut([10, 54])).toBe('RED-1');
+    expect(timedOut([10, 54, 56, 56])).toBe('RED-1'); // only the third home
+    const goalOne = { ...position('LUDO_MISSED_CAPTURE_V1', [10, 54], [38]), tokensToWin: 1 };
+    expect(
+      chooseTimeoutMove({ ...goalOne, diceValue: 2, legalTokenIds: ['RED-1', 'RED-2'] }, 'p1'),
+    ).toBe('RED-2');
   });
 
   it('moves played for someone (timeouts, bots) always take the capture', () => {
