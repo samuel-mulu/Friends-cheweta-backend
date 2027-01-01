@@ -47,6 +47,16 @@ export const MATCH_REACTIONS = [
   'wow',
   'party',
   'pray',
+  'hug',
+  'salute',
+  'expressionless',
+  'peek',
+  'thinking',
+  'giggle',
+  'shaking',
+  'worried',
+  'touched',
+  'hurt',
 ] as const;
 export type MatchReactionId = (typeof MATCH_REACTIONS)[number];
 
