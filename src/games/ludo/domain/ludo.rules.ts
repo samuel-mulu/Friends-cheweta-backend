@@ -41,6 +41,7 @@ export const LUDO_CLASSIC_V3 = {
   missedCaptureLoses: false,
   captureGrantsExtraRoll: true,
   safeSquaresEnabled: true,
+  // Older matches only: see LudoGameState.openStacks.
   blockadeEnabled: true,
   blockadeMinTokens: 2,
   exactRollToFinish: true,
@@ -55,7 +56,7 @@ export const LUDO_CLASSIC_V3 = {
  * Player-facing Ludo types (a game mode picks one by its rules version):
  * - መመለስ ያለበት (with sending back): LUDO_CLASSIC_V3, the classic rules.
  * - መመለስ የሌለበት (no sending back): nobody can be captured; tokens of
- *   different players may share any square. Blockades still block.
+ *   different players may share any square.
  * - መመለስ የረሳ ይሸነፋል (forget to send back and you lose): classic rules, but
  *   moving another token while a capture was possible forfeits the match.
  */

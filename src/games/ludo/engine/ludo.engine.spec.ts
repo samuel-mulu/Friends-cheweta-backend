@@ -7,6 +7,13 @@ import {
 } from '../domain';
 import { LudoEngine, LudoMoveKind } from './index';
 
+/** A match created before open stacks: two together are a blockade. */
+function walled() {
+  const state = state2();
+  delete state.openStacks;
+  return state;
+}
+
 function state2(version: LudoRulesVersion = 'LUDO_CLASSIC_V3') {
   return createInitialLudoState('match-test', ['red-user', 'yellow-user'], version);
 }
@@ -70,8 +77,8 @@ describe('LudoEngine B7', () => {
     expect(next.players[1].tokens[0].state).toBe(LudoTokenState.ACTIVE);
   });
 
-  it('cannot pass through an opponent blockade', () => {
-    const state = state2();
+  it('older matches: cannot pass through an opponent blockade', () => {
+    const state = walled();
     state.players[0].tokens[0].state = LudoTokenState.ACTIVE;
     state.players[0].tokens[0].progress = 4;
 
@@ -86,8 +93,8 @@ describe('LudoEngine B7', () => {
     expect(red1).toBeUndefined();
   });
 
-  it('cannot land on an opponent blockade, including a safe square', () => {
-    const state = state2();
+  it('older matches: cannot land on an opponent blockade, including a safe square', () => {
+    const state = walled();
     state.players[0].tokens[0].state = LudoTokenState.ACTIVE;
     state.players[0].tokens[0].progress = 6;
 
@@ -99,8 +106,8 @@ describe('LudoEngine B7', () => {
     expect(engine.getLegalTokenIds(state, 'red-user', 2)).not.toContain('RED-1');
   });
 
-  it('cannot create an own blockade on a safe square already shared with an opponent', () => {
-    const state = state2();
+  it('older matches: cannot create an own blockade on a safe square already shared with an opponent', () => {
+    const state = walled();
     state.players[0].tokens[0].state = LudoTokenState.ACTIVE;
     state.players[0].tokens[0].progress = 8; // red global 8 safe
     state.players[0].tokens[1].state = LudoTokenState.ACTIVE;

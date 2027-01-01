@@ -1,20 +1,14 @@
 /**
- * More sixes (every Ludo match created since the six-help release; shown to
- * players in How to Play). The chance of a six on the roll that opens a
- * player's turn, by how many such rolls they have made since their last six.
- * While they never had a token out: 39%, 41%, 43%, 45%, 47%, then 50%. For good
- * after that: 1/6, 20%, 25%, 30%, then 35%. Never certain. Any six (bonus rolls
- * too) starts the row again. Starting rolls and bonus rolls are a fair die and never count.
+ * More sixes (shown to players in How to Play): the roll that opens a turn is a
+ * six 60% of the time, in every turn of the match, whether a token is out or
+ * not. Starting rolls and bonus rolls are a fair die: with 60% there too, three
+ * sixes in a row (turn lost) would end about one turn in five.
  * The same for every player and bot, whatever the stake.
  */
-export const SIX_TICKETS_BEFORE_ENTRY = [234, 246, 258, 270, 282, 300] as const;
-export const SIX_TICKETS_AFTER_ENTRY = [100, 120, 150, 180, 210, 210] as const;
-export const SIX_MAX_MISSES = SIX_TICKETS_BEFORE_ENTRY.length - 1;
+export const SIX_TICKETS = 360; // of ENTRY_TICKETS
 
-/** The six tickets (of 600) for a turn-opening roll after [misses] rolls without a six. */
-export function sixTicketsFor(misses: number, everOut: boolean): number {
-  return (everOut ? SIX_TICKETS_AFTER_ENTRY : SIX_TICKETS_BEFORE_ENTRY)[misses];
-}
+/** Highest stored count of turn-opening rolls without a six (a record; it no longer changes the odds). */
+export const SIX_MAX_MISSES = 5;
 
 /**
  * DRAIN ONLY: matches created before the six help (they carry `entryMisses`)

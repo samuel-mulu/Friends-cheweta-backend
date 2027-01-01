@@ -16,7 +16,7 @@ import {
   ENTRY_MAX_MISSES,
   ENTRY_SIX_TICKETS,
   SIX_MAX_MISSES,
-  sixTicketsFor,
+  SIX_TICKETS,
   LudoBonusReason,
 } from '../domain';
 import { LudoEngine, skipsCapture } from '../engine';
@@ -263,7 +263,7 @@ export class LudoMatchRuntime {
     const help = game.sixHelp;
     const misses = help ? undefined : this.entryMissesOf(command.playerId);
     const sixTickets = help
-      ? this.sixTicketsOf(command.playerId)
+      ? this.openingSixTickets()
       : misses === undefined
         ? undefined
         : ENTRY_SIX_TICKETS[misses];
@@ -367,9 +367,11 @@ export class LudoMatchRuntime {
 
     game.turnPhase = LudoTurnPhase.WAITING_FOR_MOVE;
 
-    // Only one possible move: play it now (popular rules) instead of making
-    // the player tap. Same command, so it is atomic and versions stay ordered.
-    if (legalTokenIds.length === 1 && this.rules.autoMoveSingleLegal) {
+    // Only one possible move, or tokens that all stand on the same square (or
+    // in the yard), where every choice gives the same board: play it now instead
+    // of making the player tap. Same command, so it is atomic and versions stay
+    // ordered.
+    if (this.rules.autoMoveSingleLegal && this.sameChoice(command.playerId, legalTokenIds)) {
       return [
         ...events,
         ...this.moveToken({
@@ -390,6 +392,15 @@ export class LudoMatchRuntime {
       }),
     );
     return events;
+  }
+
+  /** Whether every one of [tokenIds] stands at the same place, so choosing means nothing. */
+  private sameChoice(playerId: string, tokenIds: string[]): boolean {
+    const tokens = this.state.game.players.find((player) => player.userId === playerId)?.tokens;
+    const places = new Set(
+      tokens?.filter((token) => tokenIds.includes(token.id)).map((token) => token.progress),
+    );
+    return places.size === 1;
   }
 
   private moveToken(command: MoveTokenCommand): LudoRuntimeEvent[] {
@@ -525,7 +536,7 @@ export class LudoMatchRuntime {
 
   /**
    * Someone left while another player is choosing a token: their tokens are
-   * off the board (a blockade may be gone), so the choices are worked out
+   * off the board (in an older match a blockade may be gone), so the choices are worked out
    * again and sent with the resignation. Not a new LEGAL_MOVES_READY: the
    * player's clock keeps running.
    */
@@ -587,11 +598,11 @@ export class LudoMatchRuntime {
     return reasons;
   }
 
-  /** The six tickets of [playerId]'s next roll; undefined = a fair die (an extra roll). */
-  private sixTicketsOf(playerId: string): number | undefined {
+  /** The six tickets of the next roll; undefined = a fair die (an extra roll). */
+  private openingSixTickets(): number | undefined {
     const help = this.state.game.sixHelp!;
     if (help.bonus) return undefined;
-    return sixTicketsFor(help.misses[playerId], help.out.includes(playerId));
+    return SIX_TICKETS;
   }
 
   /**

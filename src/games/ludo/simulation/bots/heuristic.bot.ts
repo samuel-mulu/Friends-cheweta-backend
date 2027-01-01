@@ -89,6 +89,9 @@ function threatened(state: LudoGameState, ownerId: string, tokenId: string): boo
   }
   const target = toGlobalTrackIndex(board, owner.color, token.progress);
   if (isSafeGlobalSquare(target)) return false;
+  // Two together can't be sent back.
+  if (state.openStacks && owner.tokens.filter((t) => t.progress === token.progress).length > 1)
+    return false;
 
   for (const opponent of state.players) {
     if (opponent.userId === ownerId) continue;

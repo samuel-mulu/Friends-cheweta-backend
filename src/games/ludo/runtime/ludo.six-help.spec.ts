@@ -6,8 +6,7 @@ import {
   LudoMatchPhase,
   LudoRulesVersion,
   LudoTokenState,
-  SIX_TICKETS_AFTER_ENTRY,
-  SIX_TICKETS_BEFORE_ENTRY,
+  SIX_TICKETS,
   assertValidLudoState,
 } from '../domain';
 import { HeuristicBot, RandomBot, replayLudoSimulation, simulateLudoMatch } from '../simulation';
@@ -70,10 +69,8 @@ const act = (rt: LudoMatchRuntime, tokenId?: string) => {
 };
 
 describe('six help', () => {
-  it('publishes 39% to 50% before and 1/6 to 35% after the first token out', () => {
-    const percent = (row: readonly number[]) => row.map((t) => Math.round(t / 6));
-    expect(percent(SIX_TICKETS_BEFORE_ENTRY)).toEqual([39, 41, 43, 45, 47, 50]);
-    expect(percent(SIX_TICKETS_AFTER_ENTRY)).toEqual([17, 20, 25, 30, 35, 35]);
+  it('publishes 60%', () => {
+    expect(SIX_TICKETS / 6).toBe(60);
   });
 
   it('a new match has it from the start, is labelled for audit, and starting rolls are fair', () => {
@@ -84,13 +81,13 @@ describe('six help', () => {
     expect(setup([]).starting.asked).toEqual(['fair', 'fair']);
   });
 
-  it('rises per player with their own misses, capped at 50% with no token out', () => {
+  it('is 60% on every turn with no token out, however many were missed', () => {
     const { rt, dice } = setup(Array<number>(14).fill(2));
     for (let i = 0; i < 14; i += 1) act(rt);
-    expect(dice.asked).toEqual([234, 246, 258, 270, 282, 300, 300].flatMap((t) => [t, t]));
+    expect(dice.asked).toEqual(Array(14).fill(360));
   });
 
-  it('keeps going after the first token is out, capped at 35%', () => {
+  it('stays 60% after the first token is out', () => {
     const { rt, dice } = setup(Array<number>(14).fill(1), (g) => {
       place(g, 'p1', 0, 1);
       place(g, 'p2', 0, 1);
@@ -98,22 +95,20 @@ describe('six help', () => {
     });
     // One token each: every move plays by itself.
     for (let i = 0; i < 14; i += 1) act(rt);
-    expect(dice.asked).toEqual([100, 120, 150, 180, 210, 210, 210].flatMap((t) => [t, t]));
+    expect(dice.asked).toEqual(Array(14).fill(360));
   });
 
-  it('a six that gets a token out starts at 1/6; its bonus roll is fair and does not count', () => {
+  it('after a six gets a token out its bonus roll is fair and does not count', () => {
     const { rt, dice } = setup([2, 2, 6, 3, 2, 2], undefined);
     act(rt); // p1 misses
     act(rt); // p2 misses
-    act(rt); // p1: six at 41%
-    expect(game(rt).sixHelp!.misses.p1).toBe(0);
-    act(rt, 'RED-1');
-    expect(game(rt).sixHelp).toMatchObject({ out: ['p1'], bonus: true });
+    act(rt); // p1: a six, and a token comes out by itself
+    expect(game(rt).sixHelp).toMatchObject({ misses: { p1: 0 }, out: ['p1'], bonus: true });
     expect(act(rt)[0]).not.toHaveProperty('sixTickets'); // the extra roll: 3
     expect(game(rt).sixHelp).toMatchObject({ misses: { p1: 0 }, bonus: false });
     act(rt); // p2
     act(rt); // p1 opens a turn again
-    expect(dice.asked).toEqual([234, 234, 246, 'fair', 246, 100]);
+    expect(dice.asked).toEqual([360, 360, 360, 'fair', 360, 360]);
   });
 
   it('the extra roll after a capture is fair too, and a miss there does not count', () => {
@@ -125,7 +120,7 @@ describe('six help', () => {
     });
     expect(act(rt).map((e) => e.type)).toContain(T.TOKEN_CAPTURED);
     act(rt);
-    expect(dice.asked).toEqual([180, 'fair']);
+    expect(dice.asked).toEqual([360, 'fair']);
     expect(game(rt).sixHelp).toEqual({
       misses: { p1: 4, p2: 0 },
       out: ['p1', 'p2'],
@@ -133,18 +128,17 @@ describe('six help', () => {
     });
   });
 
-  it('a player sent all the way back keeps the 35% cap: out is for good', () => {
+  it('a player sent all the way back has the same 60%', () => {
     const { rt, dice } = setup([2], (g) => {
       g.sixHelp = { misses: { p1: 5, p2: 0 }, out: ['p1'], bonus: false };
     });
     act(rt);
-    expect(dice.asked).toEqual([210]);
+    expect(dice.asked).toEqual([360]);
   });
 
   it('leaving with an extra roll due does not make the next player roll fair', () => {
     const { rt, dice } = setup([6, 2]);
     act(rt);
-    act(rt, 'RED-1');
     const third = LudoMatchRuntime.restore(rt.getState(), dice);
     act(third); // 2: the turn passes
     expect(game(third).sixHelp!.bonus).toBe(false);

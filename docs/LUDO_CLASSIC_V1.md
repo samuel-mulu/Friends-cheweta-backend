@@ -26,7 +26,7 @@ These decisions are part of `LUDO_CLASSIC_V1`; they are not silently presented a
 - The canonical global start indexes are Red 0, Green 13, Yellow 26, Blue 39.
 - The canonical safe global squares are `0, 8, 13, 21, 26, 34, 39, 47`.
 - Safe squares permit opposing single tokens to coexist without capture.
-- Two or more same-owner tokens on one common-track square form a blockade. Opponents cannot land on or pass through that blockade, including when the square is safe. The owner may pass or add another own token.
+- (Matches created before 1 January 2027; later ones have no walls, see LUDO-TYPES-AND-AUTO-MATCH.md.) Two or more same-owner tokens on one common-track square form a blockade. Opponents cannot land on or pass through that blockade, including when the square is safe. The owner may pass or add another own token.
 - Up to four own tokens may occupy one square.
 - If a roll produces no legal move, the turn advances unless the turn rule grants another roll for a separately resolved six condition.
 - Starting player is decided by pre-game highest die roll; tied highest players reroll until the tie is resolved.

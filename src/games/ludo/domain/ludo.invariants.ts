@@ -74,10 +74,11 @@ export function assertValidLudoState(state: LudoGameState): void {
   // Shared-track occupancy must be reachable under the match's rules. With
   // captures, different owners may coexist only on a safe square; without
   // captures, on any square. An opponent can never coexist with a same-owner
-  // blockade (2+ tokens), even on a safe square.
+  // blockade (2+ tokens), even on a safe square. With open stacks every mix is
+  // reachable: a token may join a protected pair, and the pair may then split.
   const captureEnabled = rulesFor(state.rulesVersion).captureEnabled;
   const occupancy = new Map<number, Map<string, number>>();
-  for (const player of state.players) {
+  for (const player of state.openStacks ? [] : state.players) {
     for (const token of player.tokens) {
       if (!isCommonTrackProgress(board, token.progress)) continue;
       const square = toGlobalTrackIndex(board, token.color, token.progress);

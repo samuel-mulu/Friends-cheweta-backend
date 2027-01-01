@@ -1,13 +1,12 @@
 import * as crypto from 'node:crypto';
 import { decideBotAction } from '../../../practice/bot-driver.service';
 import { LUDO_GAME } from '../../../realtime/ludo/ludo.definition';
-import { chooseTimeoutMove } from '../../../realtime/timeout/timeout-move-chooser';
 import { CryptoDiceProvider, DiceProvider, FixedDiceProvider, SeededDiceProvider } from '../dice';
 import {
   ENTRY_DRAWS,
   ENTRY_SIX_TICKETS,
   ENTRY_TICKETS,
-  SIX_TICKETS_BEFORE_ENTRY,
+  SIX_TICKETS,
   LudoRulesVersion,
   LudoTokenState,
   assertValidLudoState,
@@ -71,6 +70,7 @@ function setup(o: {
   );
   const state = opening.getState();
   delete state.game.sixHelp;
+  delete state.game.openStacks;
   state.game.entryMisses = Object.fromEntries(ids.map((id) => [id, 0]));
   for (const player of state.game.players) {
     const positions = o.tokens?.[player.userId];
@@ -124,7 +124,7 @@ describe('entry help: the published odds', () => {
     ]);
   });
 
-  it.each([...new Set([...ENTRY_SIX_TICKETS, ...SIX_TICKETS_BEFORE_ENTRY])])(
+  it.each([...new Set([...ENTRY_SIX_TICKETS, SIX_TICKETS])])(
     '%i of 600 tickets: exactly that many sixes, 1 to 5 equally often',
     (tickets) => {
       const faces = [0, 0, 0, 0, 0, 0, 0];
@@ -230,7 +230,6 @@ describe('entry help: before the first token is out', () => {
   it('red gets out at once and plays a fair die; yellow misses 1, 5, 3, then rolls at 25%', () => {
     const { rt, dice } = setup({ faces: [6, 2, 1, 2, 5, 2, 3, 2, 4] });
     roll(rt);
-    move(rt, 'RED-1');
     for (let i = 0; i < 8; i += 1) roll(rt);
     expect(dice.asked).toEqual([100, 'fair', 100, 'fair', 100, 'fair', 120, 'fair', 150]);
     expect(game(rt).currentPlayerId).toBe('p1');
@@ -240,8 +239,7 @@ describe('entry help: before the first token is out', () => {
     // Two yellow tokens at progress 26 block red's start square.
     const { rt, dice } = setup({ tokens: { p2: [26, 26] }, faces: [3, 1, 6, 4] });
     roll(rt); // red misses once
-    roll(rt); // yellow rolls 1: two tokens could move
-    move(rt, 'YELLOW-1');
+    roll(rt); // yellow rolls 1: one of the two moves by itself
     const state = rt.getState();
     state.game.players.find((p) => p.userId === 'p2')!.tokens[0].progress = 26;
     const blocked = LudoMatchRuntime.restore(state, dice);
@@ -267,9 +265,7 @@ describe('entry help: before the first token is out', () => {
 describe('entry help: ends for good with the first token out', () => {
   it('a six enters, earns one fair roll, and only that player loses the help', () => {
     const { rt, dice } = setup({ faces: [6, 6, 6] });
-    roll(rt);
-    expect(game(rt).entryMisses).toEqual({ p1: 0, p2: 0 }); // not yet: the move decides
-    const entered = move(rt, 'RED-1');
+    const entered = roll(rt); // a token comes out by itself
     expect(extraRolls(entered)[0]?.reasons).toEqual(['SIX']);
     expect(game(rt).entryMisses).toEqual({ p2: 0 });
     expect(roll(rt)[0]).not.toHaveProperty('sixTickets');
@@ -333,8 +329,7 @@ describe('entry help: the same for everyone, through recovery and replay', () =>
     expect(results[0].asked).toEqual([150]);
     expect(results[1]).toEqual(results[0]);
     expect(results[2]).toEqual(results[0]);
-    const g = results[0].state.game;
-    expect(g.legalTokenIds).toContain(chooseTimeoutMove(g, 'p1'));
+    expect(results[0].state.game.players[0].tokens[0].progress).toBe(0);
   });
 
   it('a stored state (JSON) restores with the same odds; the caller copy is not changed', () => {

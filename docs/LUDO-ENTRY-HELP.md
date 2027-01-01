@@ -6,27 +6,21 @@ help to get the first token out (24 December 2026).
 
 ## The rule
 
-The chance of a six on the roll that opens a player's turn rises with the number
-of such rolls since that player's last six:
+The roll that opens a turn is a six **60%** of the time, in every turn of the
+match, whether a token is out or not (since 1 January 2027; before that 39-50%
+until the first token was out, then 1/6 to 35%).
 
-| Rolls without a six | 0 | 1 | 2 | 3 | 4 | 5 or more |
-|---|---|---|---|---|---|---|
-| No token out yet | 39% | 41% | 43% | 45% | 47% | 50% |
-| After the first token out | 1/6 | 20% | 25% | 30% | 35% | 35% |
-
-- Any six (extra rolls too) starts the row again. A six is never certain, and the
-  faces 1 to 5 share the rest equally.
+- A six is never certain, and the faces 1 to 5 share the rest equally (8% each).
 - Starting rolls and extra rolls (after a six, a capture or a token home) are a
   fair die and never count as a miss.
-- "After the first token out" is for good, even if that token is captured.
 - The same for every player, bot and timeout. Nothing depends on the stake, the
   account, the skill or the opponent.
 
 ## How it is built
 
-- Odds: `src/games/ludo/domain/ludo.entry-odds.ts` (`sixTicketsFor`). A turn-opening
+- Odds: `src/games/ludo/domain/ludo.entry-odds.ts` (`SIX_TICKETS`). A turn-opening
   roll draws one of 3,000 equally likely numbers with `crypto.randomInt(3000)`, five
-  to a ticket of 600, so 1 to 5 are exactly equal at 39% too.
+  to a ticket of 600, so 1 to 5 are exactly equal at 60% too.
 - State: `sixHelp` (`misses` per player, `out`, and `bonus` = the roll due is an
   extra roll), saved with every checkpoint.
 - Audit: the `DICE_ROLLED` event of a turn-opening roll carries `sixTickets` (the
@@ -44,3 +38,8 @@ less (20-23). Raw results: `ludo-entry-fairness-research/six-help-results-2026-1
 turn-opening rolls over a whole match; first token's six on the first turn 39% (was
 17%), within three turns 79% (was 50%), after 2.4 turns on average (was 3.9). Seats and
 starter win equally often within the error. Matches running at deploy take the new row.
+
+1 January 2027, 60% on every turn (bots, before -> after): six on turn-opening
+rolls 25% -> 60%; turns per match, 4 tokens to win, 117 -> 77 (2 players) and 333 ->
+221 (4 players); send-homes 3.2 -> 2.0 and 38 -> 38; three sixes in a row 7.4 -> 17
+per 1,000 turns. Seats stay equal. Matches running at deploy take the new chance.

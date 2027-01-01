@@ -80,6 +80,13 @@ export type LudoGameState = {
    */
   crowningExcusesMiss?: true;
   /**
+   * No walls: tokens standing together never block anyone. Others pass them and
+   * may land on their square and stay. Two or more of one player together are
+   * protected (only a lone token is sent back). Absent on matches created before
+   * 1 January 2027: there two together are a blockade.
+   */
+  openStacks?: true;
+  /**
    * More sixes (ludo.entry-odds.ts). Absent on matches created before it.
    */
   sixHelp?: LudoSixHelp;

@@ -28,6 +28,8 @@ type Setup = {
   tokens?: Record<string, Pos[]>;
   starter?: string;
   dice: number[];
+  /** A match created before open stacks (two together block). */
+  walls?: true;
 };
 
 const VARIANTS = ['LUDO_CLASSIC_V3', 'LUDO_NO_CAPTURE_V1', 'LUDO_MISSED_CAPTURE_V1'] as const;
@@ -52,6 +54,7 @@ function setup(o: Setup): LudoMatchRuntime {
     });
   }
   const state = start.getState();
+  if (o.walls) delete state.game.openStacks;
   for (const player of state.game.players) {
     (o.tokens?.[player.userId] ?? []).forEach((pos, i) => {
       const token = player.tokens[i];
@@ -161,9 +164,7 @@ describe('Standard: entering and one roll per turn', () => {
 
   it('a six brings a token out and earns a roll', () => {
     const rt = setup({ dice: [6] });
-    roll(rt);
-    expect(game(rt).legalTokenIds).toHaveLength(4);
-    const events = move(rt, 'RED-1');
+    const events = roll(rt); // four in the yard: one comes out by itself
     expect(player(rt, 'p1').tokens[0]).toMatchObject({ state: LudoTokenState.ACTIVE, progress: 0 });
     expect(extraRolls(events)[0]?.reasons).toEqual(['SIX']);
     expect(game(rt)).toMatchObject({
@@ -172,9 +173,9 @@ describe('Standard: entering and one roll per turn', () => {
     });
   });
 
-  it('a blocked start square: the six cannot enter but still earns its roll', () => {
+  it('older matches, a blocked start square: the six cannot enter but still earns its roll', () => {
     // Two yellow tokens at progress 26 sit on red's start square (0).
-    const rt = setup({ tokens: { p2: [26, 26] }, dice: [6, 2] });
+    const rt = setup({ tokens: { p2: [26, 26] }, dice: [6, 2], walls: true });
     const first = roll(rt);
     expect(types(first)).toContain(T.NO_LEGAL_MOVE);
     expect(extraRolls(first)[0]?.reasons).toEqual(['SIX']);
@@ -224,8 +225,8 @@ describe('Standard: extra rolls', () => {
     expect(game(rt).currentPlayerId).toBe('p2');
   });
 
-  it('two sixes with no legal move (blocked start) earn two rolls; the third six ends the turn', () => {
-    const rt = setup({ tokens: { p2: [26, 26] }, dice: [6, 6, 6] });
+  it('older matches: two sixes with no legal move (blocked start) earn two rolls; the third six ends the turn', () => {
+    const rt = setup({ tokens: { p2: [26, 26] }, dice: [6, 6, 6], walls: true });
     expect(extraRolls(roll(rt))).toHaveLength(1);
     expect(extraRolls(roll(rt))).toHaveLength(1);
     expect(types(roll(rt))).toContain(T.THIRD_SIX_FORFEITED);
@@ -318,7 +319,7 @@ describe('Standard: extra rolls', () => {
 
 describe('Standard: bots and timeouts follow the same rules', () => {
   it('timeout auto-play and bots pick a legal move after a six', () => {
-    const rt = setup({ dice: [6] });
+    const rt = setup({ tokens: { p1: [10] }, dice: [6] });
     roll(rt);
     const g = game(rt);
     expect(g.legalTokenIds).toContain(chooseTimeoutMove(g, 'p1'));
@@ -344,8 +345,7 @@ describe.each(VARIANTS)('Standard, %s', (rules) => {
         expect(game(passes).currentPlayerId).not.toBe('p1');
 
         const enters = setup({ rules, players, goal, dice: [6] });
-        roll(enters);
-        expect(extraRolls(move(enters, 'RED-1'))[0]?.reasons).toEqual(['SIX']);
+        expect(extraRolls(roll(enters))[0]?.reasons).toEqual(['SIX']);
         expect(game(enters).currentPlayerId).toBe('p1');
         expect(enters.getState().missedCapturePlayerIds ?? []).toEqual([]);
       }
@@ -396,7 +396,12 @@ describe('Standard: all remaining tokens back in the yard', () => {
 describe('a resignation while someone else is choosing a token', () => {
   // Red 1/10/20, two green at 42 (square 3: a blockade), yellow in the yard; red rolled 3.
   const choosing = () => {
-    const rt = setup({ players: 3, tokens: { p1: [1, 10, 20], p2: [42, 42] }, dice: [3] });
+    const rt = setup({
+      players: 3,
+      tokens: { p1: [1, 10, 20], p2: [42, 42] },
+      dice: [3],
+      walls: true,
+    });
     roll(rt);
     expect(game(rt).legalTokenIds).toEqual(['RED-2', 'RED-3']);
     return rt;
@@ -405,7 +410,7 @@ describe('a resignation while someone else is choosing a token', () => {
     rt.execute({ type: 'RESIGN', commandId: 'q', playerId, expectedVersion: game(rt).version })
       .events;
 
-  it('the blockade is gone, so the choices, the previews and the move agree', () => {
+  it('older matches: the blockade is gone, so the choices, the previews and the move agree', () => {
     const rt = choosing();
     const events = resign(rt, 'p2');
     expect(types(events)).toEqual([T.PLAYER_RESIGNED]); // no new clock

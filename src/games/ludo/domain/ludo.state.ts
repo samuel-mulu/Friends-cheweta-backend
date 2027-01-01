@@ -117,6 +117,7 @@ export function createInitialLudoState(
     legalTokenIds: [],
     winnerOrder: [],
     tokensToWin,
+    openStacks: true,
     ...(rulesFor(rulesVersion).missedCaptureLoses ? { crowningExcusesMiss: true as const } : {}),
     sixHelp: {
       misses: Object.fromEntries(players.map((player) => [player.userId, 0])),

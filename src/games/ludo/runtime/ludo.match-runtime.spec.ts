@@ -166,13 +166,6 @@ describe('LudoMatchRuntime', () => {
       expectedVersion: runtime.getState().game.version,
     });
     runtime.execute({
-      type: 'MOVE_TOKEN',
-      commandId: 'g2',
-      playerId: 'p1',
-      tokenId: 'RED-1',
-      expectedVersion: runtime.getState().game.version,
-    });
-    runtime.execute({
       type: 'ROLL_DICE',
       commandId: 'g3',
       playerId: 'p1',

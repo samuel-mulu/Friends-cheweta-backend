@@ -37,10 +37,16 @@ function captureIdsAtDestination(
 ): string[] {
   if (globalSquare === null || isSafeGlobalSquare(globalSquare)) return [];
   if (!rulesFor(state.rulesVersion).captureEnabled) return [];
-  return getOpponentTokensOnGlobalSquare(state, ownerId, globalSquare).map((token) => token.id);
+  const opponents = getOpponentTokensOnGlobalSquare(state, ownerId, globalSquare);
+  if (!state.openStacks) return opponents.map((token) => token.id);
+  // Two or more of one player together protect each other: only lone tokens go.
+  return opponents
+    .filter((token) => opponents.filter((other) => other.ownerId === token.ownerId).length === 1)
+    .map((token) => token.id);
 }
 
 /**
+ * Older matches only ([LudoGameState.openStacks] has no blockades).
  * A blockade (2+ own tokens) may not form on a square an opponent occupies.
  * With captures that can only happen on a safe square (anywhere else the
  * opponent is captured); without captures it can happen on any square.
@@ -50,6 +56,7 @@ function wouldCreateBlockadeWithOpponent(
   ownerId: string,
   globalSquare: number,
 ): boolean {
+  if (state.openStacks) return false;
   if (rulesFor(state.rulesVersion).captureEnabled && !isSafeGlobalSquare(globalSquare))
     return false;
   const opponents = getOpponentTokensOnGlobalSquare(state, ownerId, globalSquare);
@@ -65,6 +72,7 @@ function isBlockedByOpponent(
   fromProgress: number,
   toProgress: number,
 ): boolean {
+  if (state.openStacks) return false;
   const blockadeSquares = getOpponentBlockadeSquares(state, token.ownerId);
   if (blockadeSquares.size === 0) return false;
   return getTraversedCommonTrackSquares(board, token.color, fromProgress, toProgress).some(
@@ -82,8 +90,8 @@ function buildDeployMove(
   if (LUDO_CLASSIC_V3.requireSixToDeploy && diceValue !== 6) return null;
 
   const destination = toGlobalTrackIndex(board, token.color, 0);
-  const blockadeSquares = getOpponentBlockadeSquares(state, token.ownerId);
-  if (blockadeSquares.has(destination)) return null;
+  if (!state.openStacks && getOpponentBlockadeSquares(state, token.ownerId).has(destination))
+    return null;
   if (wouldCreateBlockadeWithOpponent(state, token.ownerId, destination)) return null;
 
   return {

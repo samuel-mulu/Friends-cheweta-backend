@@ -3,12 +3,21 @@
 ## Ludo types (rules versions)
 
 A game mode (stake) picks one; a match plays its mode's rules. Everything not
-listed is the classic V3 rules (board, dice, extra rolls, blockades, goal).
+listed is the classic V3 rules (board, dice, extra rolls, goal).
+
+**No walls** (`openStacks`, matches created from 1 January 2027, every type):
+tokens together never block. Anyone may pass them, land on their square and
+stay. Two or more of one player together are protected; a landing (off a safe
+square) sends back only tokens that stand there without a partner. Landing on
+or passing a pair is never a missed capture. Older matches keep blockades.
+
+**Same choice, no tap:** when every token that can move stands on the same
+square (or they are all in the yard), the server moves one in the roll itself.
 
 | Type | Rules version | Landing on a lone opponent (off a safe square) |
 |---|---|---|
 | መመለስ ያለበት (with sending back) | `LUDO_CLASSIC_V3` | It goes back to its yard (classic). |
-| መመለስ የሌለበት (no sending back) | `LUDO_NO_CAPTURE_V1` | Nothing: both tokens share the square. A blockade still may not form on top of an opponent. No capture extra roll (nothing is captured). |
+| መመለስ የሌለበት (no sending back) | `LUDO_NO_CAPTURE_V1` | Nothing: both tokens share the square. No capture extra roll (nothing is captured). |
 | መመለስ የረሳ ይሸነፋል (forget to send back and you lose) | `LUDO_MISSED_CAPTURE_V1` | Classic capture, and capturing is mandatory in a strict way: moving another token while a capture was possible **forfeits the match**, unless that move brings the token home (crowns it; `crowningExcusesMiss`, matches created from 31 December 2026) (the move is not played; event `CAPTURE_MISSED` → `ludo:capture_missed`; state `missedCapturePlayerIds`). The app never hints captures in this type. |
 
 - Rules live in `src/games/ludo/domain/ludo.rules.ts` (`captureEnabled`, `missedCaptureLoses`).
