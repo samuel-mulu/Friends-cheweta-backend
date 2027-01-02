@@ -14,6 +14,11 @@ export const DRAW_RULES_AGREED = 2;
 export const DRAW_MOVES_EACH = 13;
 /** A draw can be offered once this many moves each, or fewer, are left before it. */
 export const DRAW_OFFER_FROM_EACH = 10;
+/**
+ * In an ending this small (pieces in all), with a king on both sides, a draw can
+ * be offered at once.
+ */
+export const DRAW_OFFER_SMALL_PIECES = 6;
 /** Offers a player may make in one game, and their own moves between two. */
 export const DRAW_OFFERS_MAX = 3;
 export const DRAW_OFFER_GAP_MOVES = 3;
@@ -59,4 +64,11 @@ export function damaDrawLimit(board: DamaBoard, drawRules?: number): number {
   if (fewest === most && most <= FEW_PIECES && equalKings && kings[DamaColor.LIGHT] > 0) return 10;
   const weakHasKing = sides.some((side) => pieces[side] === fewest && kings[side] > 0);
   return fewest <= FEW_PIECES && weakHasKing ? 20 : 30;
+}
+
+/** May a draw be offered on this board, [pliesLeft] before the automatic one? */
+export function damaDrawCanBeOffered(board: DamaBoard, pliesLeft: number): boolean {
+  if (pliesLeft <= DRAW_OFFER_FROM_EACH * 2) return true;
+  const pieces = [...board].filter((cell) => colorOf(cell) !== null).length;
+  return pieces <= DRAW_OFFER_SMALL_PIECES && board.includes('L') && board.includes('D');
 }

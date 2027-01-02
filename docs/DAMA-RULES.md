@@ -21,7 +21,8 @@ accepts it only if it is one of the legal moves below.
 
 ## Draw by agreement
 
-- From 10 moves each or less before the draw, a player may offer one, on either
+- From 10 moves each or less before the draw, or at once when 6 pieces or less are
+  left in all and both sides have a king, a player may offer one, on either
   turn (`dama:draw_offer`). The opponent answers with `dama:draw_accept` or
   `dama:draw_decline`. Accepting ends the game as a draw (`DRAW_AGREED`), with
   the same shared fee. Offering while the opponent's offer is open accepts it.

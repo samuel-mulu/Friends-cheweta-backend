@@ -8,7 +8,6 @@ import {
   DamaPhase,
   DamaRulesVersion,
   DRAW_OFFERS_MAX,
-  DRAW_OFFER_FROM_EACH,
   DRAW_OFFER_GAP_MOVES,
   DRAW_OFFER_GRACE_MS,
   DRAW_OFFER_MS,
@@ -18,6 +17,7 @@ import {
   captureIsFree,
   colorOf,
   countPieces,
+  damaDrawCanBeOffered,
   damaDrawLimit,
   initialBoard,
   isKing,
@@ -319,7 +319,7 @@ function offerTo(game: DamaGameState, playerId: string, now: number) {
 }
 
 /**
- * Offer a draw: near the draw limit only, a few times a game and not right
+ * Offer a draw: near the draw limit or in a small ending only, a few times a game and not right
  * after the last one, so it can't be used to disturb. If the opponent's own
  * offer is open, both want it: that is a draw.
  */
@@ -333,7 +333,7 @@ function offerDraw(
   if (game.drawRules !== DRAW_RULES_AGREED || game.drawLimit === undefined)
     throw new Error('DAMA_DRAW_NOT_AVAILABLE');
   if (offerTo(game, playerId, now)) return agreeDraw(state, command);
-  if (game.drawLimit - game.pliesSinceProgress > DRAW_OFFER_FROM_EACH * 2)
+  if (!damaDrawCanBeOffered(game.board, game.drawLimit - game.pliesSinceProgress))
     throw new Error('DAMA_DRAW_NOT_AVAILABLE');
   const made = game.drawOffers?.[playerId];
   if (

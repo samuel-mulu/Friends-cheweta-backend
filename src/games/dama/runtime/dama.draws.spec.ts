@@ -181,15 +181,25 @@ describe('Dama draws of new matches', () => {
       { type, commandId: `d${state.game.version}`, playerId, expectedVersion },
       now,
     );
-  const near = (plies = 6) => position(pieces, { pliesSinceProgress: plies });
+  /** 7 pieces left: not a small ending. */
+  const more = { ...pieces, e1: 'l', a7: 'd', c7: 'd' } as const;
+  const near = (plies = 6, left: Record<string, DamaCell> = pieces) =>
+    position(left, { pliesSinceProgress: plies });
 
   it('can be offered from 10 moves each before the draw, on either turn', () => {
-    expect(() => act(near(5), 'light', 'DRAW_OFFER')).toThrow('DAMA_DRAW_NOT_AVAILABLE');
+    expect(() => act(near(5, more), 'light', 'DRAW_OFFER')).toThrow('DAMA_DRAW_NOT_AVAILABLE');
+    expect(act(near(6, more), 'light', 'DRAW_OFFER').state.game.drawOffer?.by).toBe('light');
     for (const player of ['light', 'dark']) {
       const { state, events } = act(near(), player, 'DRAW_OFFER');
       expect(state.game).toMatchObject({ result: null, currentPlayerId: 'light' });
       expect(events).toEqual([expect.objectContaining({ type: 'DRAW_OFFERED', playerId: player })]);
     }
+  });
+
+  it('can be offered at once with 6 pieces or less and a king on both sides', () => {
+    expect(act(near(0), 'light', 'DRAW_OFFER').state.game.drawOffer?.by).toBe('light');
+    const noKing = { ...pieces, a3: 'l' } as const;
+    expect(() => act(near(0, noKing), 'light', 'DRAW_OFFER')).toThrow('DAMA_DRAW_NOT_AVAILABLE');
   });
 
   it('accepted: a draw with no winner', () => {
