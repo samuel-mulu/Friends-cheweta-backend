@@ -7,6 +7,10 @@ export enum DamaRuntimeEventType {
   PIECE_CLAIMED = 'PIECE_CLAIMED',
   /** Claim rules: that piece had missed nothing. */
   CLAIM_FAILED = 'CLAIM_FAILED',
+  /** Draw by agreement: offered, refused, accepted (MATCH_FINISHED follows). */
+  DRAW_OFFERED = 'DRAW_OFFERED',
+  DRAW_DECLINED = 'DRAW_DECLINED',
+  DRAW_ACCEPTED = 'DRAW_ACCEPTED',
   PLAYER_RESIGNED = 'PLAYER_RESIGNED',
   MATCH_FINISHED = 'MATCH_FINISHED',
 }
@@ -33,6 +37,8 @@ export type DamaRuntimeEvent = {
   square?: number;
   /** PIECE_MOVED, PIECE_CLAIMED (new matches): the draw limit after this move (see `damaDrawLimit`). */
   drawLimit?: number;
+  /** DRAW_OFFERED: when the offer runs out. */
+  expiresAtMs?: number;
   /** TURN_STARTED, PIECE_CLAIMED: what the player to move may play. */
   legalMoves?: DamaMove[];
   /** MATCH_FINISHED */
@@ -63,7 +69,13 @@ export type DamaClaimCommand = CommandBase & {
   square: number;
 };
 
-export type DamaRuntimeCommand = DamaMoveCommand | DamaClaimCommand | DamaResignCommand;
+/** Draw by agreement: offer one, or answer the opponent's. On anyone's turn. */
+export type DamaDrawCommand = CommandBase & {
+  type: 'DRAW_OFFER' | 'DRAW_ACCEPT' | 'DRAW_DECLINE';
+};
+
+export type DamaRuntimeCommand =
+  DamaMoveCommand | DamaClaimCommand | DamaDrawCommand | DamaResignCommand;
 
 export type DamaRuntimeResult = {
   commandId: string;

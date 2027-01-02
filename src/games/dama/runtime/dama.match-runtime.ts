@@ -7,6 +7,12 @@ import {
   DamaMove,
   DamaPhase,
   DamaRulesVersion,
+  DRAW_OFFERS_MAX,
+  DRAW_OFFER_FROM_EACH,
+  DRAW_OFFER_GAP_MOVES,
+  DRAW_OFFER_GRACE_MS,
+  DRAW_OFFER_MS,
+  DRAW_RULES_AGREED,
   assertValidDamaState,
   EMPTY,
   captureIsFree,
@@ -21,6 +27,7 @@ import {
 import { applyMove, legalMoves, sameMove } from '../engine';
 import {
   DamaClaimCommand,
+  DamaDrawCommand,
   DamaMatchRuntimeState,
   DamaMoveCommand,
   DamaResignCommand,
@@ -54,7 +61,11 @@ export function createDamaMatch(
     currentPlayerId: lightUserId,
     plyCount: 0,
     pliesSinceProgress: 0,
-    drawLimit: damaDrawLimit(board),
+    drawLimit: damaDrawLimit(board, DRAW_RULES_AGREED),
+    drawRules: DRAW_RULES_AGREED,
+    drawOffer: null,
+    drawOffers: {},
+    boardVersion: 0,
     lastMove: null,
     ...(missedCaptureIsClaimable(rulesVersion) ? { claimOpen: false } : {}),
     winnerOrder: [],
@@ -106,17 +117,23 @@ function missedBy(chosen: DamaMove, moves: DamaMove[]): number[] {
 }
 
 /**
- * Pure and deterministic: validates `command` against `state` and returns the
- * next state plus the events to publish. Never mutates its input.
+ * Pure and deterministic (`now` only dates draw offers): validates `command`
+ * against `state` and returns the next state plus the events to publish. Never
+ * mutates its input.
  */
 export function executeDamaCommand(
   state: DamaMatchRuntimeState,
   command: DamaRuntimeCommand,
+  now: number = Date.now(),
 ): DamaRuntimeResult {
   if (!command.commandId.trim()) throw new Error('COMMAND_ID_REQUIRED');
   const { game } = state;
   if (game.phase !== DamaPhase.PLAYING) throw new Error('MATCH_NOT_PLAYING');
-  if (command.expectedVersion !== game.version) throw new Error('MATCH_VERSION_CONFLICT');
+  // Draw offers and answers don't change the turn: whoever saw the board as it
+  // stands may act on it.
+  const oldest = game.boardVersion ?? game.version;
+  if (command.expectedVersion < oldest || command.expectedVersion > game.version)
+    throw new Error('MATCH_VERSION_CONFLICT');
   colorOfPlayer(game, command.playerId); // membership
 
   switch (command.type) {
@@ -124,6 +141,11 @@ export function executeDamaCommand(
       return move(state, command);
     case 'CLAIM':
       return claim(state, command);
+    case 'DRAW_OFFER':
+      return offerDraw(state, command, now);
+    case 'DRAW_ACCEPT':
+    case 'DRAW_DECLINE':
+      return answerDraw(state, command, now);
     case 'RESIGN':
       return resign(state, command);
     default: {
@@ -153,7 +175,11 @@ function move(state: DamaMatchRuntimeState, command: DamaMoveCommand): DamaRunti
     board,
     plyCount: game.plyCount + 1,
     pliesSinceProgress: progress ? 0 : game.pliesSinceProgress + 1,
-    ...(game.drawLimit === undefined ? {} : { drawLimit: damaDrawLimit(board) }),
+    ...drawFields(game, board, version),
+    // My own quiet move leaves my offer open; any other move answers it with no.
+    ...(game.drawOffer && (progress || game.drawOffer.by !== command.playerId)
+      ? { drawOffer: null }
+      : {}),
     lastMove: chosen,
     ...(missedCaptureIsClaimable(game.rulesVersion) ? { claimOpen: true } : {}),
     currentPlayerId: opponent.userId,
@@ -219,7 +245,12 @@ function claim(state: DamaMatchRuntimeState, command: DamaClaimCommand): DamaRun
   };
   const closed: DamaMatchRuntimeState['secret'] = { missed: [] };
   if (!state.secret?.missed.includes(command.square)) {
-    const next: DamaGameState = { ...game, version, claimOpen: false };
+    const next: DamaGameState = {
+      ...game,
+      version,
+      claimOpen: false,
+      ...(game.boardVersion === undefined ? {} : { boardVersion: version }),
+    };
     assertValidDamaState(next);
     return {
       commandId: command.commandId,
@@ -236,7 +267,8 @@ function claim(state: DamaMatchRuntimeState, command: DamaClaimCommand): DamaRun
     board,
     claimOpen: false,
     pliesSinceProgress: 0,
-    ...(game.drawLimit === undefined ? {} : { drawLimit: damaDrawLimit(board) }),
+    ...drawFields(game, board, version),
+    ...(game.drawOffer ? { drawOffer: null } : {}),
   };
   const events: DamaRuntimeEvent[] = [
     {
@@ -269,6 +301,119 @@ function claim(state: DamaMatchRuntimeState, command: DamaClaimCommand): DamaRun
   if (next.phase === DamaPhase.FINISHED) events.push(finishedEvent(next));
   assertValidDamaState(next);
   return { commandId: command.commandId, state: { game: next, secret: closed }, events };
+}
+
+/** What a changed board means for the draw rules (nothing in older matches). */
+function drawFields(game: DamaGameState, board: string, version: number): Partial<DamaGameState> {
+  return {
+    ...(game.drawLimit === undefined ? {} : { drawLimit: damaDrawLimit(board, game.drawRules) }),
+    ...(game.boardVersion === undefined ? {} : { boardVersion: version }),
+  };
+}
+
+/** The opponent's offer, if it can still be answered. */
+function offerTo(game: DamaGameState, playerId: string, now: number) {
+  const offer = game.drawOffer;
+  if (!offer || offer.by === playerId) return null;
+  return now <= offer.expiresAtMs + DRAW_OFFER_GRACE_MS ? offer : null;
+}
+
+/**
+ * Offer a draw: near the draw limit only, a few times a game and not right
+ * after the last one, so it can't be used to disturb. If the opponent's own
+ * offer is open, both want it: that is a draw.
+ */
+function offerDraw(
+  state: DamaMatchRuntimeState,
+  command: DamaDrawCommand,
+  now: number,
+): DamaRuntimeResult {
+  const { game } = state;
+  const { playerId } = command;
+  if (game.drawRules !== DRAW_RULES_AGREED || game.drawLimit === undefined)
+    throw new Error('DAMA_DRAW_NOT_AVAILABLE');
+  if (offerTo(game, playerId, now)) return agreeDraw(state, command);
+  if (game.drawLimit - game.pliesSinceProgress > DRAW_OFFER_FROM_EACH * 2)
+    throw new Error('DAMA_DRAW_NOT_AVAILABLE');
+  const made = game.drawOffers?.[playerId];
+  if (
+    made &&
+    (made.count >= DRAW_OFFERS_MAX || game.plyCount - made.ply < DRAW_OFFER_GAP_MOVES * 2)
+  )
+    throw new Error('DAMA_DRAW_TOO_MANY');
+
+  const version = game.version + 1;
+  const expiresAtMs = now + DRAW_OFFER_MS;
+  const next: DamaGameState = {
+    ...game,
+    version,
+    drawOffer: { by: playerId, version, expiresAtMs },
+    drawOffers: {
+      ...game.drawOffers,
+      [playerId]: { count: (made?.count ?? 0) + 1, ply: game.plyCount },
+    },
+  };
+  assertValidDamaState(next);
+  return {
+    commandId: command.commandId,
+    state: { ...state, game: next },
+    events: [
+      {
+        type: DamaRuntimeEventType.DRAW_OFFERED,
+        matchId: game.matchId,
+        version,
+        playerId,
+        expiresAtMs,
+      },
+    ],
+  };
+}
+
+/** Answer the opponent's open offer, which the answer must have seen. */
+function answerDraw(
+  state: DamaMatchRuntimeState,
+  command: DamaDrawCommand,
+  now: number,
+): DamaRuntimeResult {
+  const { game } = state;
+  const offer = offerTo(game, command.playerId, now);
+  if (!offer || command.expectedVersion < offer.version) throw new Error('DAMA_DRAW_OFFER_GONE');
+  if (command.type === 'DRAW_ACCEPT') return agreeDraw(state, command);
+  const version = game.version + 1;
+  const next: DamaGameState = { ...game, version, drawOffer: null };
+  assertValidDamaState(next);
+  return {
+    commandId: command.commandId,
+    state: { ...state, game: next },
+    events: [
+      {
+        type: DamaRuntimeEventType.DRAW_DECLINED,
+        matchId: game.matchId,
+        version,
+        playerId: command.playerId,
+      },
+    ],
+  };
+}
+
+function agreeDraw(state: DamaMatchRuntimeState, command: DamaDrawCommand): DamaRuntimeResult {
+  const { game } = state;
+  const version = game.version + 1;
+  const next = finish({ ...game, version }, null, 'DRAW_AGREED');
+  assertValidDamaState(next);
+  return {
+    commandId: command.commandId,
+    state: { game: next },
+    events: [
+      {
+        type: DamaRuntimeEventType.DRAW_ACCEPTED,
+        matchId: game.matchId,
+        version,
+        playerId: command.playerId,
+      },
+      finishedEvent(next),
+    ],
+  };
 }
 
 function resign(state: DamaMatchRuntimeState, command: DamaResignCommand): DamaRuntimeResult {
@@ -316,6 +461,7 @@ function finish(
     ...game,
     phase: DamaPhase.FINISHED,
     currentPlayerId: null,
+    ...(game.drawOffer ? { drawOffer: null } : {}),
     winnerOrder: winnerId ? [winnerId, loserId] : [],
     result: winnerId ? 'WIN' : 'DRAW',
     finishReason: reason,

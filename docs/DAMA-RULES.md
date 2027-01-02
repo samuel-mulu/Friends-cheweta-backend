@@ -16,8 +16,22 @@ accepts it only if it is one of the legal moves below.
 | Promotion | a man that **ends** its move on the far row becomes a king. Passing the far row mid-capture does not crown it. |
 | King | flies: slides any distance diagonally; captures an enemy at any distance on a clear line and may land on any empty square beyond it. |
 | Win | the opponent has no pieces, or no legal move (being blocked is a loss), or resigns. |
-| Draw | No capture and no man moving for the board's limit (`damaDrawLimit`): 1 king vs 1 king at once; 1 king vs 2 kings after 5 moves each; the same pieces (3 or less each) and the same kings (at least 1 each) after 5 moves each; the side with fewer pieces has 3 or less with a king among them (equal counts: either side has a king) after 10 moves each; anything else after 15 moves each. Never while the side to move has a capture. Each player gets the stake back less the platform fee on it (the fee is shared). Matches started before this rule: 40 plies (20 each), full refund. |
+| Draw | 13 moves each (`DRAW_MOVES_EACH`) with no capture and no man moving; 1 king vs 1 king at once. Never while the side to move has a capture. Or by agreement (below). Each player gets the stake back less the platform fee on it (the fee is shared). Matches started before these rules keep theirs: no `drawRules` in the state means the limits by board of `damaDrawLimit` (15, 10 or 5 moves each) and no offers; no `drawLimit` either means 40 plies, full refund. |
 | Timer | per move (game mode setting). A timeout plays a legal move for the player and adds a strike; 3 strikes forfeit. |
+
+## Draw by agreement
+
+- From 10 moves each or less before the draw, a player may offer one, on either
+  turn (`dama:draw_offer`). The opponent answers with `dama:draw_accept` or
+  `dama:draw_decline`. Accepting ends the game as a draw (`DRAW_AGREED`), with
+  the same shared fee. Offering while the opponent's offer is open accepts it.
+- Nobody can end the game alone. A refusal, 10 seconds without an answer, the
+  opponent's move, a capture or a man moving all end the offer.
+- At most 3 offers per player and game, at least 3 of their own moves apart.
+- Offers and answers never touch the turn clock. They raise the state's version
+  but not `boardVersion`, so a move already on its way is still accepted.
+- An app from before these events resyncs and plays on; it can't see offers.
+- Practice: the computer agrees unless it is ahead (a king counts as 3 men).
 
 ## Types (rules versions)
 

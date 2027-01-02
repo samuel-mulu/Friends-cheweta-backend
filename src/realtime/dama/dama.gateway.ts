@@ -64,6 +64,21 @@ export class DamaGateway extends TurnGameGateway<
     return this.command(socket, dto, { type: 'CLAIM', square: dto.square });
   }
 
+  @SubscribeMessage('dama:draw_offer')
+  drawOffer(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: DamaCommandDto) {
+    return this.command(socket, dto, { type: 'DRAW_OFFER' });
+  }
+
+  @SubscribeMessage('dama:draw_accept')
+  drawAccept(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: DamaCommandDto) {
+    return this.command(socket, dto, { type: 'DRAW_ACCEPT' });
+  }
+
+  @SubscribeMessage('dama:draw_decline')
+  drawDecline(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: DamaCommandDto) {
+    return this.command(socket, dto, { type: 'DRAW_DECLINE' });
+  }
+
   @SubscribeMessage('dama:resign')
   resign(@ConnectedSocket() socket: AuthenticatedSocket, @MessageBody() dto: DamaCommandDto) {
     return this.command(socket, dto, { type: 'RESIGN' });

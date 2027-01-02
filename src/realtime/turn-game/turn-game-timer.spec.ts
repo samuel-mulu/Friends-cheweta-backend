@@ -103,8 +103,27 @@ describe('TurnGameTimer (real Redis)', () => {
     expect(await h.timer.getTiming(bumped)).toEqual(kept);
 
     // The player on turn acting still starts a fresh clock.
-    const fresh = await h.timer.afterCommand(bumped, onTurn);
+    const acted = { game: { ...bumped.game, boardVersion: bumped.game.version } };
+    const fresh = await h.timer.afterCommand(acted, onTurn);
     expect(Date.parse(fresh.turnEndsAt!)).toBeGreaterThan(Date.parse(first.turnEndsAt!));
+  });
+
+  it('a draw offer or answer never touches the clock of the player on turn', async () => {
+    const state = await h.expireTurn();
+    await h.timer.processDue(); // one strike for whoever was on turn
+    const absent = state.game.currentPlayerId!;
+    const now = (await h.runtime.getStoredSnapshot(MATCH))!;
+    const onTurn = now.game.currentPlayerId!;
+    const before = await h.timer.getTiming(now);
+    for (const [step, playerId] of [onTurn, absent].entries()) {
+      const offered = { game: { ...now.game, version: now.game.version + 1 + step } };
+      const kept = await h.timer.afterCommand(offered, playerId);
+      expect(kept).toMatchObject({
+        turnEndsAt: before.turnEndsAt,
+        playerId: onTurn,
+        version: offered.game.version,
+      });
+    }
   });
 
   it("a Dama claim keeps the claimer's own clock and strikes", async () => {

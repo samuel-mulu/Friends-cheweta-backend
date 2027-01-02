@@ -1,5 +1,13 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { DamaMove, DamaPhase, missedCaptureIsClaimable } from '../games/dama/domain';
+import {
+  DamaBoard,
+  DamaColor,
+  DamaMove,
+  DamaPhase,
+  colorOf,
+  isKing,
+  missedCaptureIsClaimable,
+} from '../games/dama/domain';
 import {
   DamaMatchRuntimeState,
   carefulMoves,
@@ -58,6 +66,31 @@ export function decideDamaBotClaim(
   return { playerId: game.currentPlayerId, square: secret.missed[0] };
 }
 
+/** A king is worth about three men. */
+function strength(board: DamaBoard, color: DamaColor): number {
+  return [...board].reduce(
+    (sum, _cell, square) =>
+      colorOf(board[square]) === color ? sum + (isKing(board[square]) ? 3 : 1) : sum,
+    0,
+  );
+}
+
+/** Pure: the bot's answer to the person's draw offer, else null. It agrees unless it is ahead. */
+export function decideDamaBotDraw(
+  state: DamaMatchRuntimeState,
+  botLevels: ReadonlyMap<string, PracticeLevel>,
+  now: number = Date.now(),
+): { playerId: string; type: 'DRAW_ACCEPT' | 'DRAW_DECLINE' } | null {
+  const { game } = state;
+  const offer = game.drawOffer;
+  if (game.phase !== DamaPhase.PLAYING || !offer || now > offer.expiresAtMs) return null;
+  const bot = game.players.find((player) => player.userId !== offer.by)!;
+  const person = game.players.find((player) => player.userId === offer.by)!;
+  if (!botLevels.has(bot.userId)) return null;
+  const ahead = strength(game.board, bot.color) > strength(game.board, person.color);
+  return { playerId: bot.userId, type: ahead ? 'DRAW_DECLINE' : 'DRAW_ACCEPT' };
+}
+
 /**
  * Plays the bot's moves in Dama practice through the normal runtime (same
  * validation, events, clock and persistence as a person). The turn clock is
@@ -96,7 +129,8 @@ export class DamaBotDriverService implements OnModuleInit, OnModuleDestroy {
     const matchId = state.game.matchId;
     if (this.timers.has(matchId) || state.game.phase !== DamaPhase.PLAYING) return;
     const levels = await this.bots.levels(state.game.players.map((player) => player.userId));
-    if (!state.game.currentPlayerId || !levels.has(state.game.currentPlayerId)) return;
+    const onTurn = !!state.game.currentPlayerId && levels.has(state.game.currentPlayerId);
+    if (!onTurn && !decideDamaBotDraw(state, levels)) return;
     this.timers.set(
       matchId,
       setTimeout(() => void this.act(matchId), DamaBotDriverService.thinkMs),
@@ -109,10 +143,11 @@ export class DamaBotDriverService implements OnModuleInit, OnModuleDestroy {
       const state = await this.runtime.getStoredSnapshot(matchId);
       if (!state) return;
       const levels = await this.bots.levels(state.game.players.map((player) => player.userId));
-      // A claim first; its result brings the bot back here for the move.
-      const claim = decideDamaBotClaim(state, levels);
-      const decision = claim ? null : decideDamaBotMove(state, levels);
-      const playerId = claim?.playerId ?? decision?.playerId;
+      // An answer or a claim first; its result brings the bot back here for the move.
+      const draw = decideDamaBotDraw(state, levels);
+      const claim = draw ? null : decideDamaBotClaim(state, levels);
+      const decision = draw || claim ? null : decideDamaBotMove(state, levels);
+      const playerId = draw?.playerId ?? claim?.playerId ?? decision?.playerId;
       if (!playerId) return;
       const envelope = {
         matchId,
@@ -121,9 +156,11 @@ export class DamaBotDriverService implements OnModuleInit, OnModuleDestroy {
         expectedVersion: state.game.version,
       };
       const result = await this.runtime.execute(
-        claim
-          ? { ...envelope, type: 'CLAIM', square: claim.square }
-          : { ...envelope, type: 'MOVE', path: decision!.move.path },
+        draw
+          ? { ...envelope, type: draw.type }
+          : claim
+            ? { ...envelope, type: 'CLAIM', square: claim.square }
+            : { ...envelope, type: 'MOVE', path: decision!.move.path },
       );
       this.publisher.publishTurnGame(result, this.runtime.definition);
       await this.timer.afterCommand(result.state, playerId);

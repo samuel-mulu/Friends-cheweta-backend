@@ -97,7 +97,15 @@ export type DamaMove = {
 };
 
 export type DamaResult = 'WIN' | 'DRAW';
-export type DamaFinishReason = 'NO_PIECES' | 'NO_MOVES' | 'RESIGN' | 'DRAW_RULE';
+export type DamaFinishReason = 'NO_PIECES' | 'NO_MOVES' | 'RESIGN' | 'DRAW_RULE' | 'DRAW_AGREED';
+
+/** A draw one player offered and the other has not answered yet. */
+export type DamaDrawOffer = {
+  by: string;
+  /** The state version the offer made; an answer must have seen it. */
+  version: number;
+  expiresAtMs: number;
+};
 
 export type DamaGameState = {
   matchId: string;
@@ -118,6 +126,21 @@ export type DamaGameState = {
    * Absent (matches started before): the old fixed {@link DAMA_DRAW_PLIES}.
    */
   drawLimit?: number;
+  /**
+   * 2: one limit for every board and draws by agreement (`DRAW_RULES_AGREED`).
+   * Absent (matches started before): the limits by board, no offers.
+   */
+  drawRules?: number;
+  /** With `drawRules` 2: the offer waiting for an answer. */
+  drawOffer?: DamaDrawOffer | null;
+  /** With `drawRules` 2: offers each player made, and the ply of the last one. */
+  drawOffers?: Record<string, { count: number; ply: number }>;
+  /**
+   * With `drawRules` 2: the version that last changed the turn or the board.
+   * Offers and answers raise only `version`, so a move sent just before one
+   * arrives is still good.
+   */
+  boardVersion?: number;
   lastMove: DamaMove | null;
   /**
    * Claim rules only: the player to move may still claim a missed capture (one

@@ -38,7 +38,7 @@ export const DAMA_GAME: TurnGameDefinition<
       isDamaRulesVersion(rulesVersion) ? rulesVersion : undefined,
     );
   },
-  execute: executeDamaCommand,
+  execute: (state, command) => executeDamaCommand(state, command),
   isFinished: (state) => state.game.phase === DamaPhase.FINISHED,
   // A timed-out player gets a sensible move (one-ply search), not a random one.
   autoCommand: (state, playerId) => ({
@@ -50,8 +50,10 @@ export const DAMA_GAME: TurnGameDefinition<
     ).path,
   }),
   // A move opens the claim for the next player, so closed on one's own turn
-  // means the claim was just used.
-  keepsClock: (state) => state.game.claimOpen === false,
+  // means the claim was just used. A draw offer or answer leaves the board's
+  // version behind.
+  keepsClock: ({ game }) =>
+    game.claimOpen === false || game.version > (game.boardVersion ?? game.version),
   resignCommand: () => ({ type: 'RESIGN' }),
   publicState: (state) => ({ game: state.game }),
   playerInfo: (state, userId) => ({

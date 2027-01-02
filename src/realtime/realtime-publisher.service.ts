@@ -29,6 +29,9 @@ export const DAMA_EVENT_NAMES: Record<string, string> = {
   TURN_STARTED: 'dama:turn_started',
   PIECE_CLAIMED: 'dama:piece_claimed',
   CLAIM_FAILED: 'dama:claim_failed',
+  DRAW_OFFERED: 'dama:draw_offered',
+  DRAW_DECLINED: 'dama:draw_declined',
+  DRAW_ACCEPTED: 'dama:draw_accepted',
   PLAYER_RESIGNED: 'dama:player_resigned',
   MATCH_FINISHED: 'match:finished',
 };

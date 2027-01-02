@@ -18,8 +18,25 @@ const position = (
 ): DamaMatchRuntimeState => {
   const state = createDamaMatch('m1', 'light', 'dark');
   const next = board(pieces);
-  return { game: { ...state.game, board: next, drawLimit: damaDrawLimit(next), ...patch } };
+  return {
+    game: {
+      ...state.game,
+      board: next,
+      drawLimit: damaDrawLimit(next, state.game.drawRules),
+      ...patch,
+    },
+  };
 };
+/** A match from before the 13-move rule: the limits by board. */
+const before = (pieces: Record<string, DamaCell>, pliesSinceProgress: number) =>
+  position(pieces, {
+    pliesSinceProgress,
+    drawLimit: damaDrawLimit(board(pieces)),
+    drawRules: undefined,
+    drawOffer: undefined,
+    drawOffers: undefined,
+    boardVersion: undefined,
+  });
 const move = (state: DamaMatchRuntimeState, playerId: string, path: string[]) =>
   executeDamaCommand(state, {
     type: 'MOVE',
@@ -29,7 +46,7 @@ const move = (state: DamaMatchRuntimeState, playerId: string, path: string[]) =>
     path: path.map(sq),
   });
 
-describe('Dama endgame draws', () => {
+describe('Dama endgame draws of matches from before the 13-move rule', () => {
   it('sets the limit from what is left on the board', () => {
     expect(damaDrawLimit(initialBoard())).toBe(30);
     expect(damaDrawLimit(board({ a1: 'L', h8: 'D' }))).toBe(0);
@@ -59,25 +76,21 @@ describe('Dama endgame draws', () => {
     expect(damaDrawLimit(board({ ...pieces, g1: 'l', b8: 'd' }))).toBe(30);
 
     const quiet = { a3: 'L', c1: 'l', e1: 'l', h8: 'D', f8: 'd', d8: 'd' } as const;
-    const ninth = move(position(quiet, { pliesSinceProgress: 8 }), 'light', ['a3', 'b2']);
+    const ninth = move(before(quiet, 8), 'light', ['a3', 'b2']);
     expect(ninth.state.game).toMatchObject({ result: null, pliesSinceProgress: 9 });
-    const tenth = move(position(quiet, { pliesSinceProgress: 9 }), 'light', ['a3', 'b4']);
+    const tenth = move(before(quiet, 9), 'light', ['a3', 'b4']);
     expect(tenth.state.game).toMatchObject({ result: 'DRAW', finishReason: 'DRAW_RULE' });
     // A man's step starts the count again.
-    const man = move(position(quiet, { pliesSinceProgress: 9 }), 'light', ['e1', 'f2']);
+    const man = move(before(quiet, 9), 'light', ['e1', 'f2']);
     expect(man.state.game).toMatchObject({ result: null, pliesSinceProgress: 0 });
   });
 
   it('1 king against 3: a draw on exactly the 20th ply', () => {
     const pieces = { a1: 'L', h2: 'D', h4: 'D', h6: 'D' } as const;
-    const nineteenth = move(position(pieces, { pliesSinceProgress: 18 }), 'light', ['a1', 'b2']);
+    const nineteenth = move(before(pieces, 18), 'light', ['a1', 'b2']);
     expect(nineteenth.state.game).toMatchObject({ result: null, pliesSinceProgress: 19 });
-    const twentieth = move(position(pieces, { pliesSinceProgress: 19 }), 'light', ['a1', 'b2']);
+    const twentieth = move(before(pieces, 19), 'light', ['a1', 'b2']);
     expect(twentieth.state.game).toMatchObject({ result: 'DRAW', finishReason: 'DRAW_RULE' });
-  });
-
-  it('new matches start with the usual limit (15 moves each)', () => {
-    expect(createDamaMatch('m1', 'light', 'dark').game.drawLimit).toBe(30);
   });
 
   it('1 king against 1 king is a draw at once', () => {
@@ -103,12 +116,12 @@ describe('Dama endgame draws', () => {
 
   it('1 king against 2 kings: a draw after 5 moves each', () => {
     const pieces = { a1: 'L', h2: 'D', h4: 'D' } as const;
-    const before = move(position(pieces, { pliesSinceProgress: 8 }), 'light', ['a1', 'b2']);
-    expect(before.state.game.result).toBeNull();
-    const moved = before.events.find((event) => event.type === DamaRuntimeEventType.PIECE_MOVED);
+    const ninth = move(before(pieces, 8), 'light', ['a1', 'b2']);
+    expect(ninth.state.game.result).toBeNull();
+    const moved = ninth.events.find((event) => event.type === DamaRuntimeEventType.PIECE_MOVED);
     expect(moved?.drawLimit).toBe(10);
 
-    const drawn = move(position(pieces, { pliesSinceProgress: 9 }), 'light', ['a1', 'b2']);
+    const drawn = move(before(pieces, 9), 'light', ['a1', 'b2']);
     expect(drawn.state.game).toMatchObject({ result: 'DRAW', finishReason: 'DRAW_RULE' });
   });
 
@@ -135,5 +148,124 @@ describe('Dama endgame draws', () => {
   it('refuses a broken limit', () => {
     const broken = position({ a1: 'L', h2: 'D', c3: 'l' }, { drawLimit: 41 });
     expect(() => assertValidDamaState(broken.game)).toThrow('DAMA_INVARIANT_DRAW_LIMIT');
+  });
+});
+
+describe('Dama draws of new matches', () => {
+  const pieces = { a3: 'L', c1: 'l', h8: 'D', g1: 'D' } as const;
+
+  it('13 moves each, whatever is left; only 1 king against 1 king is at once', () => {
+    expect(createDamaMatch('m1', 'light', 'dark').game.drawLimit).toBe(26);
+    const boards: Record<string, DamaCell>[] = [
+      pieces,
+      { a1: 'L', h2: 'D', h4: 'D' },
+      { a1: 'L', c1: 'l', h8: 'D', f8: 'd' },
+    ];
+    for (const left of boards) expect(damaDrawLimit(board(left), 2)).toBe(26);
+    expect(damaDrawLimit(board({ a1: 'L', h8: 'D' }), 2)).toBe(0);
+    const early = move(position(pieces, { pliesSinceProgress: 24 }), 'light', ['a3', 'b4']);
+    expect(early.state.game).toMatchObject({ result: null, pliesSinceProgress: 25 });
+    const last = move(position(pieces, { pliesSinceProgress: 25 }), 'light', ['a3', 'b4']);
+    expect(last.state.game).toMatchObject({ result: 'DRAW', finishReason: 'DRAW_RULE' });
+  });
+
+  const NOW = 1_000_000;
+  const act = (
+    state: DamaMatchRuntimeState,
+    playerId: string,
+    type: 'DRAW_OFFER' | 'DRAW_ACCEPT' | 'DRAW_DECLINE',
+    { now = NOW, expectedVersion = state.game.version } = {},
+  ) =>
+    executeDamaCommand(
+      state,
+      { type, commandId: `d${state.game.version}`, playerId, expectedVersion },
+      now,
+    );
+  const near = (plies = 6) => position(pieces, { pliesSinceProgress: plies });
+
+  it('can be offered from 10 moves each before the draw, on either turn', () => {
+    expect(() => act(near(5), 'light', 'DRAW_OFFER')).toThrow('DAMA_DRAW_NOT_AVAILABLE');
+    for (const player of ['light', 'dark']) {
+      const { state, events } = act(near(), player, 'DRAW_OFFER');
+      expect(state.game).toMatchObject({ result: null, currentPlayerId: 'light' });
+      expect(events).toEqual([expect.objectContaining({ type: 'DRAW_OFFERED', playerId: player })]);
+    }
+  });
+
+  it('accepted: a draw with no winner', () => {
+    const offered = act(near(), 'light', 'DRAW_OFFER').state;
+    expect(() => act(offered, 'light', 'DRAW_ACCEPT')).toThrow('DAMA_DRAW_OFFER_GONE');
+    const { state, events } = act(offered, 'dark', 'DRAW_ACCEPT');
+    expect(state.game).toMatchObject({
+      result: 'DRAW',
+      finishReason: 'DRAW_AGREED',
+      winnerOrder: [],
+      drawOffer: null,
+    });
+    expect(events.map((event) => event.type)).toEqual(['DRAW_ACCEPTED', 'MATCH_FINISHED']);
+  });
+
+  it('two crossing offers are an agreement', () => {
+    const offered = act(near(), 'light', 'DRAW_OFFER').state;
+    const crossed = act(offered, 'dark', 'DRAW_OFFER', { expectedVersion: 0 });
+    expect(crossed.state.game.finishReason).toBe('DRAW_AGREED');
+  });
+
+  it('refused, run out, or answered with a move: the game goes on', () => {
+    const offered = act(near(), 'light', 'DRAW_OFFER').state;
+    const refused = act(offered, 'dark', 'DRAW_DECLINE').state;
+    expect(refused.game).toMatchObject({ result: null, drawOffer: null });
+    expect(() => act(refused, 'dark', 'DRAW_ACCEPT')).toThrow('DAMA_DRAW_OFFER_GONE');
+    expect(() => act(offered, 'dark', 'DRAW_ACCEPT', { now: NOW + 12_001 })).toThrow(
+      'DAMA_DRAW_OFFER_GONE',
+    );
+    // The offerer's own quiet move keeps it open; the opponent's ends it.
+    const mine = move(offered, 'light', ['a3', 'b4']).state;
+    expect(mine.game.drawOffer?.by).toBe('light');
+    expect(move(mine, 'dark', ['h8', 'g7']).state.game.drawOffer).toBeNull();
+    // So does a man's step, which starts the count again.
+    expect(move(offered, 'light', ['c1', 'd2']).state.game.drawOffer).toBeNull();
+  });
+
+  it('an accept must have seen the offer', () => {
+    const offered = act(near(), 'light', 'DRAW_OFFER').state;
+    expect(() => act(offered, 'dark', 'DRAW_ACCEPT', { expectedVersion: 0 })).toThrow(
+      'DAMA_DRAW_OFFER_GONE',
+    );
+  });
+
+  it('a move sent just before an offer arrived still counts, one for an old board does not', () => {
+    const offered = act(near(), 'dark', 'DRAW_OFFER').state;
+    const command = { type: 'MOVE' as const, commandId: 'late', playerId: 'light' };
+    const moved = executeDamaCommand(offered, {
+      ...command,
+      expectedVersion: 0,
+      path: [sq('a3'), sq('b4')],
+    }).state;
+    expect(moved.game).toMatchObject({ version: 2, boardVersion: 2, currentPlayerId: 'dark' });
+    expect(() =>
+      executeDamaCommand(moved, {
+        ...command,
+        playerId: 'dark',
+        expectedVersion: 1,
+        path: [sq('h8'), sq('g7')],
+      }),
+    ).toThrow('MATCH_VERSION_CONFLICT');
+  });
+
+  it('3 offers at most, 3 own moves apart', () => {
+    const again = (count: number, ply: number) =>
+      position(pieces, {
+        pliesSinceProgress: 10,
+        plyCount: 50,
+        drawOffers: { light: { count, ply } },
+      });
+    expect(() => act(again(1, 45), 'light', 'DRAW_OFFER')).toThrow('DAMA_DRAW_TOO_MANY');
+    expect(act(again(2, 44), 'light', 'DRAW_OFFER').state.game.drawOffers?.light.count).toBe(3);
+    expect(() => act(again(3, 20), 'light', 'DRAW_OFFER')).toThrow('DAMA_DRAW_TOO_MANY');
+  });
+
+  it('older matches have no offers', () => {
+    expect(() => act(before(pieces, 15), 'light', 'DRAW_OFFER')).toThrow('DAMA_DRAW_NOT_AVAILABLE');
   });
 });
